@@ -16,32 +16,32 @@
     },
     .dependencies = .{
         .aegis = .{
-            .url = "git+https://github.com/pedronaugusto/aegis#f52eabef3ec6534c3a74bea3a3b7d95a91ce2581",
-            .hash = "aegis-0.2.4-rsxouoquDQApwYDuGdd2YyEeTeNp6CnJoOZKdVCfc3jt",
+            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.0#a5e31b494b9a1eda241e9c9dc2b2920a486fe0fe",
+            .hash = "aegis-0.5.0-rsxourRYDgBBm4yeSU1kWElAmUuEXC6qoeZPs_FVLRUs",
         },
 
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand#7658e111b4cfe55c0ca8c0cd38ffe3f84aca0c07",
-            .hash = "strand-0.15.0-8LNWVjZmMgCZ_nUQh6qOGakZj0P6EqUAxoI4EmnAifjr",
+            .url = "git+https://github.com/pedronaugusto/strand#e2ced9a09f5c5437228e3defa463a82885c941d9",
+            .hash = "strand-0.15.0-8LNWVjk4JwBQxl4IlMhNgXsnQjmLGw1dMARRfVsus5-G",
         },
         .cloak = .{
-            .url = "git+https://github.com/pedronaugusto/cloak#ed36fe7f2aa6ef390bef873c13b1cf40f5d57b8f",
-            .hash = "cloak-0.23.1-9onwcbvcfwCiGVFxum_vPyN7sQ0aK62GVhQaZ2u7syP0",
+            .url = "git+https://github.com/pedronaugusto/cloak?ref=v0.24.0#a0b34b03d526e9b7739894aff194b1af541abf57",
+            .hash = "cloak-0.24.0-9onwcVkDgADwDy1z5MhCNzwxv2W0AlBTKU8sT_evuCYs",
         },
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink#bd2755ea3e416ccbab30daf69fdaf47c127ffba8",
-            .hash = "uplink-0.10.2-0eVSJpARHwBLtmfgNs1c6huQT-0f25VShhqbE1pOR6oA",
+            .url = "git+https://github.com/pedronaugusto/uplink#918775612d21311d05def8520f7f57b88c3b3f48",
+            .hash = "uplink-0.10.2-0eVSJvMRHwA2y8afluP2LmP0sUnnY6iZiYpouAZgBQiy",
             .lazy = true,
         },
     },
     .dev_dependencies = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=ci-standard#158c1763b4142ac13715fb2b89d11fd46a1b4bed",
-            .hash = "preflight-0.18.6-LX1ZwskrHABgr9REQqYovipaEjRJIeV0GZNu-1rrr3dR",
+            .url = "git+https://github.com/pedronaugusto/preflight#8a3c888cd048ecb522290aa32c96cd6528afd7ca",
+            .hash = "preflight-0.19.0-LX1ZwsJaIAC5FnwruUWz2GcABLrLnIY9MICowqN7t2zY",
         },
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#c29751d199924501be180c7cb476c553e5f94db4",
-            .hash = "shakedown-0.6.0-BR8U42rTGwCuOugyQpcemTBDqCsRl7uXESZcMWWpqVgb",
+            .url = "git+https://github.com/pedronaugusto/shakedown#fc6717c4f098e720c4701a4b1507b894be4089e6",
+            .hash = "shakedown-0.6.0-BR8U40a_HACUiQkjsIdL8NtBAxaGs8uilYs92S0YDMXp",
         },
     },
 }
