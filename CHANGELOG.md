@@ -72,6 +72,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The JSON serializations follow one rule: `recipients` (JWE) or `signatures` (JWS) selects the general syntax, which reads only the members RFC 7516 §7.2.1 or RFC 7515 §7.2.1 define and ignores every other top-level member; without it the document is flattened. `jwe.decrypt` refused a general JWE with a top-level `header` or `encrypted_key` beside `recipients` as `Malformed`, and `jws.verifyJson` a general JWS with a top-level `signature`, `protected` or `header` beside `signatures`; the RFCs define neither member in the general syntax (§7.2.2 forbids `recipients` and `signatures` in the flattened one, so there is no ambiguity), and a member they do not define MUST be ignored. go-jose v4's `FullSerialize` writes recipient 0's `encrypted_key` at the top level too, so its general JWE was refused (trials' JOSE exchange); it decrypts now, each recipient with its own key, and a top-level `encrypted_key` other than recipient 0's, or of another type, changes nothing. `payload` is the one payload either way.
 - `DeviceFlow.wait` lets the full interval pass on the awake clock before each poll, as RFC 8628 section 3.5 asks. A timed wait can end up to a timer tick before its deadline (Windows times it on interrupt time, which runs apart from the awake clock), so a poll could go out a few milliseconds early and draw `slow_down`.
 
+## [0.4.1] - 2026-11-12
+
+### Security
+
+- Pins uplink 0.8.8, which refuses a tab in a URL and percent-encodes a target's bytes past ASCII: before it, a URL from a server's JSON (an authorization server's or protected resource's metadata endpoints) could put a tab onto the request line uplink sent. See uplink's advisory. Nothing else changes.
+
 ## [0.4.0] - 2026-10-21
 
 ### Breaking
@@ -174,7 +180,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jwt`: claims read by type before value (a registered claim of the wrong JSON type refuses the token), `exp` required unless the validation says otherwise, `nbf`, `iat` and `max_age` with a bounded leeway, `iss`, `sub` and `aud` (a token with an audience refused by a verifier that names none), explicit typing (`at+jwt`, `dpop+jwt`), custom claims decoded into the caller's type; `sign`.
 - Tests: RFC 7520, 7638 and 8037 examples; Wycheproof's `json_web_signature`, `json_web_key` and `json_web_crypto` files (465 of 475 cases as the files say, 10 diverging by decision, each named in the harness); properties over tokens, key sets and claims, fuzzed in the release tier.
 
-[Unreleased]: https://github.com/pedronaugusto/clearance/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/pedronaugusto/clearance/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/pedronaugusto/clearance/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/pedronaugusto/clearance/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pedronaugusto/clearance/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/pedronaugusto/clearance/compare/v0.2.2...v0.2.3
