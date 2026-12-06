@@ -55,7 +55,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Pins strand 4506032 and uplink e3c7a70, each on aegis 0.5.0, which the train releases; development on preflight 9189aab and shakedown 1f0ff62 until the train tags them, and the workflow generated for that preflight's ci, release and nightly tiers.
+- Pins strand 4506032 and uplink 45754ab, each on aegis 0.5.0, which the train releases; development on preflight 9189aab and shakedown 1f0ff62 until the train tags them, and the workflow generated for that preflight's ci, release and nightly tiers.
 - clearance's own development holds it to the family's policy: `"policy": "family"` in ci/preflight.json, beside the hardened profile ci/workflow.json declares; the hardened and hardened-tsan legs pass.
 - The package a project fetches holds no test data: the JOSE cookbook (RFC 7520), RFC 9964's ML-DSA examples and Wycheproof's JOSE files, with their provenance and licence, move from `src/testing/vectors/` to `testdata/vectors/`, outside `build.zig.zon`'s paths, and the tests read them through the development build's `testdata` module. A fetch is 206 KB compressed and 0.9 MiB unpacked, where it was 414 KB and 1.5 MiB.
 - Pins strand main 7658e11 (from cb3d74c), which took JSON Schema validation out into strand_schema, and uplink main 51e2436 (from e3cd60c): the strand and uplink parley takes, so a program with both holds one of each.
