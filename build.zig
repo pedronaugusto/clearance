@@ -50,9 +50,6 @@ pub fn dev(b: *std.Build, tools: type) void {
     const package = b.dependency("clearance", .{ .target = target, .optimize = optimize });
     const p = package.builder;
     const module = package.module("clearance");
-    const aegis = p.dependency("aegis", .{ .target = target, .optimize = optimize });
-    const strand = p.dependency("strand", .{ .target = target, .optimize = optimize });
-    const cloak = p.dependency("cloak", .{ .target = target, .optimize = optimize });
     const filters: []const []const u8 = if (test_filter) |filter| &.{filter} else &.{};
 
     const test_step = b.step("test", "Run the tests, the example and each benchmark once");
@@ -137,7 +134,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     // A project that depends on clearance by path for JWT alone: uplink is
     // fetched with clearance and never compiled, since the program does not
     // import `clearance.oauth`.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "clearance", .program = p.path("ci/consumer.zig"), .packages = &.{ aegis, strand, cloak, uplink_package }, .modules = &.{"clearance"} });
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "clearance", .program = p.path("ci/consumer.zig"), .modules = &.{"clearance"} });
 }
 
 /// The tests run in the module itself (`clearance` or `clearance.oauth`),
