@@ -1,7 +1,7 @@
 .{
     .name = .clearance,
     .version = "0.4.1",
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .fingerprint = 0x2f4ccbd6f8a602f9, // Changing this has security and trust implications.
     // What a consumer fetches: the module and its documents. The tests,
     // vectors, benchmarks, examples and CI stay in the repository, behind
