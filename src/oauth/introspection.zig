@@ -91,9 +91,9 @@ pub fn readResponse(arena: std.mem.Allocator, status: u16, body: []const u8, opt
         if (body.len <= 4096) if (errors.readJson(body, &scratch)) |e| return .{ .refused = e };
         return error.UnexpectedStatus;
     }
-    const opts: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } };
+    const opts: strand.json.ParseOptions = .{ .limits = .{ .depth = 16 } };
     const owned = try arena.dupe(u8, body);
-    const wire = strand.json.parseLeaky(Wire, arena, owned, opts) catch |err| return switch (err) {
+    const wire = strand.json.parseLeaky(Wire, arena, owned, .{ .ignore_unknown_fields = true }, opts) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidResponse,
     };
@@ -101,7 +101,7 @@ pub fn readResponse(arena: std.mem.Allocator, status: u16, body: []const u8, opt
     var i: Introspection = .{ .active = true, .bound = wire.cnf != null };
     if (wire.cnf) |raw| {
         const Confirmation = struct { jkt: ?[]const u8 = null, @"x5t#S256": ?[]const u8 = null };
-        const c = raw.parse(Confirmation, arena, opts) catch return error.InvalidResponse;
+        const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }, opts) catch return error.InvalidResponse;
         i.jkt = digest(c.jkt);
         i.x5t_s256 = digest(c.@"x5t#S256");
     }
@@ -109,10 +109,10 @@ pub fn readResponse(arena: std.mem.Allocator, status: u16, body: []const u8, opt
         @field(i, name) = @field(wire, name);
     }
     if (wire.aud) |raw| {
-        if (raw.parse([]const u8, arena, opts)) |one| {
+        if (raw.parse([]const u8, arena, .{ .ignore_unknown_fields = true }, opts)) |one| {
             i.aud = try arena.dupe([]const u8, &.{one});
         } else |_| {
-            i.aud = raw.parse([]const []const u8, arena, opts) catch return error.InvalidResponse;
+            i.aud = raw.parse([]const []const u8, arena, .{ .ignore_unknown_fields = true }, opts) catch return error.InvalidResponse;
         }
     }
     return .{ .introspected = i };

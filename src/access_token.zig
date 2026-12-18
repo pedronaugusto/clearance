@@ -120,8 +120,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
         .diagnostics = &diagnostics,
     }, now, scratch);
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
-    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{
-        .ignore_unknown_fields = true,
+    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 32 },
     }) catch {
         diagnostics.check = .claims;
@@ -149,7 +148,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
 /// Holds a token's `cnf` to what the request proved.
 fn checkBinding(arena: std.mem.Allocator, cnf: ?strand.json.Raw, binding: Binding) error{ BoundToken, WrongBinding, InvalidClaims }!void {
     const raw = cnf orelse return holds(binding, null, null, false);
-    const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }) catch return error.InvalidClaims;
+    const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }, .{}) catch return error.InvalidClaims;
     const jkt = hash(c.jkt);
     const x5t = hash(c.@"x5t#S256");
     // A member that is no SHA-256 binds the token to nothing a request can

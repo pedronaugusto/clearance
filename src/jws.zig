@@ -350,8 +350,7 @@ const ReadError = error{ Malformed, TooLarge, InvalidHeader, UnsupportedCritical
 fn readSigned(piece: Piece, options: Options, rest: *[]u8, diagnostics: *Diagnostics) ReadError!Read {
     const header_bytes = try decodePart(rest, piece.protected, diagnostics);
     var fixed: std.heap.FixedBufferAllocator = .init(rest.*);
-    const wire = strand.json.parseLeaky(WireHeader, fixed.allocator(), header_bytes, .{
-        .ignore_unknown_fields = true,
+    const wire = strand.json.parseLeaky(WireHeader, fixed.allocator(), header_bytes, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
     }) catch return error.InvalidHeader;
     rest.* = rest.*[fixed.end_index..];
@@ -485,15 +484,14 @@ const WireDocument = struct {
 /// must be there.
 fn flatString(arena: std.mem.Allocator, member: ?strand.json.Raw) error{Malformed}!?[]const u8 {
     const raw = member orelse return null;
-    return strand.json.parseLeaky([]const u8, arena, raw.bytes, .{}) catch error.Malformed;
+    return strand.json.parseLeaky([]const u8, arena, raw.bytes, .{}, .{}) catch error.Malformed;
 }
 
 fn verifyJsonChecked(document: []const u8, keys: []const Key, options: Options, scratch: []u8, diagnostics: *Diagnostics) VerifyError!Verified {
     if (options.max_bytes.compare(.fromRaw(document.len)) == .lt) return error.TooLarge;
     if (scratch.len < scratchLengthJson(document.len, if (options.detached_payload) |d| d.len else 0)) return error.ScratchTooSmall;
     var fixed: std.heap.FixedBufferAllocator = .init(scratch);
-    const wire = strand.json.parseLeaky(WireDocument, fixed.allocator(), document, .{
-        .ignore_unknown_fields = true,
+    const wire = strand.json.parseLeaky(WireDocument, fixed.allocator(), document, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
     }) catch {
         diagnostics.check = .shape;
@@ -843,7 +841,7 @@ fn writeProtected(gpa: std.mem.Allocator, out: *Writer, header: SignHeader, alg:
         for (header.extra[0..i]) |earlier| if (std.mem.eql(u8, earlier.name, m.name)) return error.InvalidHeader;
         if (m.value == .raw) {
             var probe: std.heap.FixedBufferAllocator = .init(&.{});
-            _ = strand.json.parseLeaky(strand.json.Raw, probe.allocator(), m.value.raw, .{}) catch |err| if (err != error.OutOfMemory) return error.InvalidHeader;
+            _ = strand.json.parseLeaky(strand.json.Raw, probe.allocator(), m.value.raw, .{}, .{}) catch |err| if (err != error.OutOfMemory) return error.InvalidHeader;
         }
     }
     var header_json: Writer.Allocating = .init(gpa);

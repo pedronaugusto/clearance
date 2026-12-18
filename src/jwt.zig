@@ -321,14 +321,16 @@ fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest
     }
     var fixed: std.heap.FixedBufferAllocator = .init(rest);
     const arena = fixed.allocator();
-    const options: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 32 } };
-    const wire = strand.json.parseLeaky(WireRegistered, arena, payload, options) catch return error.InvalidClaims;
+    const options: strand.json.ParseOptions = .{ .limits = .{ .depth = 32 } };
+    const wire = strand.json.parseLeaky(WireRegistered, arena, payload, .{ .ignore_unknown_fields = true }, options) catch return error.InvalidClaims;
     const registered = try readRegistered(arena, wire);
     try checkRegistered(registered, inspection, now);
-    const claims: Claims = if (Claims == void) {} else strand.json.parseLeaky(Claims, arena, payload, .{
-        .ignore_unknown_fields = inspection.ignore_unknown_claims,
-        .limits = .{ .depth = 32 },
-    }) catch return error.InvalidClaims;
+    // What a parse accepts is fixed when it compiles: both readings are, and
+    // the inspection chooses.
+    const claims: Claims = if (Claims == void) {} else (if (inspection.ignore_unknown_claims)
+        strand.json.parseLeaky(Claims, arena, payload, .{ .ignore_unknown_fields = true }, options)
+    else
+        strand.json.parseLeaky(Claims, arena, payload, .{}, options)) catch return error.InvalidClaims;
     return .{ .registered = registered, .claims = claims, .rest = rest[fixed.end_index..] };
 }
 
@@ -340,7 +342,7 @@ fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Re
     const opts: strand.json.ParseOptions = .{};
     var r: Registered = .{};
     inline for (.{ "iss", "sub", "jti" }) |name| {
-        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, opts) catch return error.InvalidClaims;
+        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, .{}, opts) catch return error.InvalidClaims;
     }
     inline for (.{ "exp", "nbf", "iat" }) |name| {
         if (present(@field(wire, name))) @field(r, name) = try numericDate(@field(wire, name).bytes);
@@ -348,12 +350,12 @@ fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Re
     if (present(wire.aud)) {
         const raw = wire.aud;
         r.aud.present = true;
-        if (raw.parse([]const u8, arena, opts)) |one| {
+        if (raw.parse([]const u8, arena, .{}, opts)) |one| {
             const values = arena.alloc([]const u8, 1) catch return error.InvalidClaims;
             values[0] = one;
             r.aud.values = values;
         } else |_| {
-            r.aud.values = raw.parse([]const []const u8, arena, opts) catch return error.InvalidClaims;
+            r.aud.values = raw.parse([]const []const u8, arena, .{}, opts) catch return error.InvalidClaims;
         }
     }
     return r;

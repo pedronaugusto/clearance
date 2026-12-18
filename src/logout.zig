@@ -84,8 +84,7 @@ pub fn verifyToken(io: std.Io, token: []const u8, keys: []const Key, expected: E
         return error.WrongType;
     };
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
-    const claims = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{
-        .ignore_unknown_fields = true,
+    const claims = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 32 },
     }) catch {
         diagnostics.check = .claims;
@@ -96,7 +95,7 @@ pub fn verifyToken(io: std.Io, token: []const u8, keys: []const Key, expected: E
         if (verified.registered.sub == null and claims.sid == null) break :blk false;
         const events = claims.events orelse break :blk false;
         const Events = struct { @"http://schemas.openid.net/event/backchannel-logout": ?strand.json.Raw = null };
-        const named = events.parse(Events, fixed.allocator(), .{ .ignore_unknown_fields = true }) catch break :blk false;
+        const named = events.parse(Events, fixed.allocator(), .{ .ignore_unknown_fields = true }, .{}) catch break :blk false;
         const value = named.@"http://schemas.openid.net/event/backchannel-logout" orelse break :blk false;
         const trimmed = std.mem.trimStart(u8, value.bytes, " \t\r\n");
         break :blk trimmed.len > 0 and trimmed[0] == '{';

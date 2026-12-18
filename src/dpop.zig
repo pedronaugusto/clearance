@@ -217,8 +217,7 @@ fn verifyChecked(io: std.Io, proof: []const u8, expected: Expected, now: std.Io.
         .diagnostics = diagnostics,
     }, scratch);
     var claims_arena: std.heap.FixedBufferAllocator = .init(verified.rest);
-    const claims = strand.json.parseLeaky(WireClaims, claims_arena.allocator(), verified.payload, .{
-        .ignore_unknown_fields = true,
+    const claims = strand.json.parseLeaky(WireClaims, claims_arena.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
     }) catch return error.InvalidClaims;
     const jti = claims.jti orelse return error.MissingClaim;

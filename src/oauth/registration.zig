@@ -178,8 +178,7 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
     const bytes = storage.exposeMut();
     @memcpy(bytes[0..body.len], body);
     var fixed: std.heap.FixedBufferAllocator = .init(bytes[body.len..]);
-    const wire = strand.json.parseLeaky(Wire, fixed.allocator(), bytes[0..body.len], .{
-        .ignore_unknown_fields = true,
+    const wire = strand.json.parseLeaky(Wire, fixed.allocator(), bytes[0..body.len], .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
     }) catch return error.InvalidResponse;
     if (wire.client_id.len == 0) return error.InvalidResponse;

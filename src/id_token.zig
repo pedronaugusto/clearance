@@ -150,8 +150,7 @@ fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected
     if (time.NumericDate.fromRaw(verified.registered.iat.?).compare(today.saturatingAdd(leeway)) == .gt) return error.TooOld;
 
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
-    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{
-        .ignore_unknown_fields = true,
+    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 32 },
     }) catch return error.InvalidClaims;
     var id: Claims = .{ .nonce = wire.nonce, .azp = wire.azp, .at_hash = wire.at_hash, .acr = wire.acr };

@@ -111,8 +111,7 @@ const Wire = struct {
 /// than it is refused.
 pub fn readJson(body: []const u8, scratch: []u8) ?ErrorResponse {
     var fixed: std.heap.FixedBufferAllocator = .init(scratch);
-    const wire = strand.json.parseLeaky(Wire, fixed.allocator(), body, .{
-        .ignore_unknown_fields = true,
+    const wire = strand.json.parseLeaky(Wire, fixed.allocator(), body, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 8 },
     }) catch return null;
     return fromParts(wire.@"error", wire.error_description, wire.error_uri);

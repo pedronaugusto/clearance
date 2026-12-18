@@ -238,7 +238,7 @@ pub const TokenSet = struct {
         var scratch: Scratch = undefined;
         try scratch.init(gpa, json.len);
         defer scratch.deinit();
-        const stored = strand.json.parseLeaky(Stored, scratch.allocator(), json, .{ .limits = .{ .depth = 4 } }) catch return error.InvalidResponse;
+        const stored = strand.json.parseLeaky(Stored, scratch.allocator(), json, .{}, .{ .limits = .{ .depth = 4 } }) catch return error.InvalidResponse;
         const token_type = TokenType.parse(stored.token_type, true) orelse return error.UnsupportedTokenType;
         return init(gpa, .{
             .access_token = stored.access_token,
@@ -314,8 +314,7 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
     var scratch: Scratch = undefined;
     try scratch.init(gpa, body.len);
     defer scratch.deinit();
-    const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{
-        .ignore_unknown_fields = true,
+    const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
     }) catch return error.InvalidResponse;
     if (wire.access_token.len == 0) return error.InvalidResponse;

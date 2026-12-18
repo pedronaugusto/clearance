@@ -273,7 +273,7 @@ fn decryptChecked(io: std.Io, token: []const u8, keys: []const DecryptionKey, op
     var shared: Shared = undefined;
     var recipients: []const Written = &one;
     if (token.len > 0 and token[0] == '{') {
-        const wire = strand.json.parseLeaky(WireDocument, arena, token, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } }) catch |err| return switch (err) {
+        const wire = strand.json.parseLeaky(WireDocument, arena, token, .{ .ignore_unknown_fields = true }, .{ .limits = .{ .depth = 16 } }) catch |err| return switch (err) {
             error.OutOfMemory => error.ScratchTooSmall,
             else => error.Malformed,
         };
@@ -431,7 +431,7 @@ fn decryptRecipient(io: std.Io, arena: std.mem.Allocator, shared: *const Shared,
 }
 
 fn readHeader(arena: std.mem.Allocator, json: []const u8) DecryptError!WireHeader {
-    return strand.json.parseLeaky(WireHeader, arena, json, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } }) catch |err| switch (err) {
+    return strand.json.parseLeaky(WireHeader, arena, json, .{ .ignore_unknown_fields = true }, .{ .limits = .{ .depth = 16 } }) catch |err| switch (err) {
         error.OutOfMemory => error.ScratchTooSmall,
         else => error.InvalidHeader,
     };
@@ -917,7 +917,7 @@ fn encryptDrawn(gpa: std.mem.Allocator, draw: Draw, out: *Writer, header: Encryp
 /// must be there.
 fn flatString(arena: std.mem.Allocator, member: ?strand.json.Raw) error{ Malformed, ScratchTooSmall }!?[]const u8 {
     const raw = member orelse return null;
-    return strand.json.parseLeaky([]const u8, arena, raw.bytes, .{}) catch |err| switch (err) {
+    return strand.json.parseLeaky([]const u8, arena, raw.bytes, .{}, .{}) catch |err| switch (err) {
         error.OutOfMemory => error.ScratchTooSmall,
         else => error.Malformed,
     };
