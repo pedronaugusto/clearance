@@ -142,6 +142,7 @@ pub const Headers = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a proof is refused for a target that is no request URI it can name as htu" {
     const gpa = testing.allocator;
@@ -151,9 +152,9 @@ test "a proof is refused for a target that is no request URI it can name as htu"
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     for ([_][]const u8{ "http://as.example/token", "https://as.example/token#f", "as.example/token" }) |target| {
-        try testing.expectError(error.InvalidTarget, session.proof(gpa, testing.io, &out.writer, "POST", target, null));
+        try expect.failure(error.InvalidTarget, session.proof(gpa, testing.io, &out.writer, "POST", target, null));
     }
-    try testing.expectEqual(@as(usize, 0), out.written().len);
+    try expect.equal(@as(usize, 0), out.written().len);
 }
 
 test "a session keeps each server's nonce and signs proofs the server verifies" {
@@ -174,12 +175,12 @@ test "a session keeps each server's nonce and signs proofs the server verifies" 
     var scratch: [4096]u8 = undefined;
     var verified: proofs.Verified = undefined;
     try proofs.verifyProof(io, h.dpop, .{ .algorithms = &.{.eddsa}, .htm = "GET", .htu = "https://rs.example/mcp", .access_token = "at-1", .nonce = "n-rs" }, std.Io.Clock.real.now(io), &scratch, &verified);
-    try testing.expectEqualSlices(u8, &session.thumbprint(), &verified.thumbprint);
+    try expect.equalSlices(u8, &session.thumbprint(), &verified.thumbprint);
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try session.proof(gpa, io, &out.writer, "POST", "https://as.example/token", null);
     try proofs.verifyProof(io, out.written(), .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://as.example/token", .nonce = "n-2" }, std.Io.Clock.real.now(io), &scratch, &verified);
     var bearer = try token.TokenSet.init(gpa, .{ .access_token = "at-2" });
     defer bearer.deinit();
-    try testing.expectError(error.NotBound, session.headers(gpa, io, "GET", "https://rs.example/mcp", &bearer));
+    try expect.failure(error.NotBound, session.headers(gpa, io, "GET", "https://rs.example/mcp", &bearer));
 }

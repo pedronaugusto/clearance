@@ -317,6 +317,7 @@ fn sameSet(a: []const u8, b: []const u8) bool {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const cloak = @import("cloak");
 
 const now_s: i64 = 1_800_000_000;
@@ -378,19 +379,19 @@ test "the exchange asks for an ID-JAG for the server's authorization server and 
     try testing.expectEqualStrings("https://as.example", grant.token_exchange.audience.?);
     var same = asked;
     same.audience = asked.idp_issuer;
-    try testing.expectError(error.InvalidRequest, exchangeGrant(same));
+    try expect.failure(error.InvalidRequest, exchangeGrant(same));
     var plain = asked;
     plain.idp_issuer = "http://idp.example";
-    try testing.expectError(error.InvalidRequest, exchangeGrant(plain));
+    try expect.failure(error.InvalidRequest, exchangeGrant(plain));
     var twice = asked;
     twice.scope = "a a";
-    try testing.expectError(error.InvalidRequest, exchangeGrant(twice));
+    try expect.failure(error.InvalidRequest, exchangeGrant(twice));
     var spaced = asked;
     spaced.scope = "a  b";
-    try testing.expectError(error.InvalidRequest, exchangeGrant(spaced));
+    try expect.failure(error.InvalidRequest, exchangeGrant(spaced));
     var nobody = asked;
     nobody.client_id = " ";
-    try testing.expectError(error.InvalidRequest, exchangeGrant(nobody));
+    try expect.failure(error.InvalidRequest, exchangeGrant(nobody));
 }
 
 test "an ID-JAG for what was asked is read; its scope narrowed, its expiry kept" {
@@ -398,61 +399,61 @@ test "an ID-JAG for what was asked is read; its scope narrowed, its expiry kept"
     defer response.granted.deinit();
     const grant = &response.granted;
     try testing.expectEqualStrings("files:read", grant.scope.?);
-    try testing.expectEqual(now_s + 300, grant.expires_at);
+    try expect.equal(now_s + 300, grant.expires_at);
     try testing.expect(!grant.expired(now));
     try testing.expect(grant.expired(.{ .nanoseconds = (now_s + 300) * std.time.ns_per_s }));
     try testing.expectEqualStrings(grant.assertion, grant.redemption().jwt_bearer.assertion);
-    try testing.expectEqual(@as(?[]const u8, null), grant.redemption().jwt_bearer.scope);
+    try expect.equal(@as(?[]const u8, null), grant.redemption().jwt_bearer.scope);
 }
 
 test "an ID-JAG for anything else is refused" {
     var c = good;
-    try testing.expectError(error.WrongType, readWith(c, "JWT", "", asked));
+    try expect.failure(error.WrongType, readWith(c, "JWT", "", asked));
     c.iss = "https://other-idp.example";
-    try testing.expectError(error.WrongIssuer, readWith(c, typ, "", asked));
+    try expect.failure(error.WrongIssuer, readWith(c, typ, "", asked));
     c = good;
     c.aud = "https://other-as.example";
-    try testing.expectError(error.WrongAudience, readWith(c, typ, "", asked));
+    try expect.failure(error.WrongAudience, readWith(c, typ, "", asked));
     c = good;
     c.client_id = "someone-else";
-    try testing.expectError(error.WrongClient, readWith(c, typ, "", asked));
+    try expect.failure(error.WrongClient, readWith(c, typ, "", asked));
     c = good;
     c.resource = "https://other.example/mcp";
-    try testing.expectError(error.WrongResource, readWith(c, typ, "", asked));
+    try expect.failure(error.WrongResource, readWith(c, typ, "", asked));
     c = good;
     c.scope = "files:read admin";
-    try testing.expectError(error.WrongScope, readWith(c, typ, "", asked));
+    try expect.failure(error.WrongScope, readWith(c, typ, "", asked));
     c = good;
     c.exp = now_s;
-    try testing.expectError(error.Expired, readWith(c, typ, "", asked));
+    try expect.failure(error.Expired, readWith(c, typ, "", asked));
     c = good;
     c.iat = now_s + 120;
-    try testing.expectError(error.TooOld, readWith(c, typ, "", asked));
+    try expect.failure(error.TooOld, readWith(c, typ, "", asked));
     // The answer says another scope than the token carries.
-    try testing.expectError(error.WrongScope, readWith(good, typ, ",\"scope\":\"files:write\"", asked));
+    try expect.failure(error.WrongScope, readWith(good, typ, ",\"scope\":\"files:write\"", asked));
 
     const two_audiences = .{ .iss = good.iss, .sub = good.sub, .aud = [_][]const u8{ "https://as.example", "https://other-as.example" }, .client_id = good.client_id, .jti = good.jti, .iat = good.iat, .exp = good.exp, .resource = good.resource };
-    try testing.expectError(error.WrongAudience, readWith(two_audiences, typ, "", asked));
+    try expect.failure(error.WrongAudience, readWith(two_audiences, typ, "", asked));
     const two_resources = .{ .iss = good.iss, .sub = good.sub, .aud = good.aud, .client_id = good.client_id, .jti = good.jti, .iat = good.iat, .exp = good.exp, .resource = [_][]const u8{ "https://mcp.example/mcp", "https://x.example" } };
-    try testing.expectError(error.WrongResource, readWith(two_resources, typ, "", asked));
+    try expect.failure(error.WrongResource, readWith(two_resources, typ, "", asked));
     const one_in_array = .{ .iss = good.iss, .sub = good.sub, .aud = [_][]const u8{"https://as.example"}, .client_id = good.client_id, .jti = good.jti, .iat = good.iat, .exp = good.exp, .resource = [_][]const u8{"https://mcp.example/mcp"} };
     var ok = try readWith(one_in_array, typ, "", asked);
     ok.granted.deinit();
     c = good;
     c.jti = null;
-    try testing.expectError(error.MissingClaim, readWith(c, typ, "", asked));
+    try expect.failure(error.MissingClaim, readWith(c, typ, "", asked));
     c = good;
     c.sub = " ";
-    try testing.expectError(error.MissingClaim, readWith(c, typ, "", asked));
+    try expect.failure(error.MissingClaim, readWith(c, typ, "", asked));
     const details = .{ .iss = good.iss, .sub = good.sub, .aud = good.aud, .client_id = good.client_id, .jti = good.jti, .iat = good.iat, .exp = good.exp, .resource = good.resource, .authorization_details = [_]struct { type: []const u8 }{.{ .type = "x" }} };
-    try testing.expectError(error.AuthorizationDetails, readWith(details, typ, "", asked));
+    try expect.failure(error.AuthorizationDetails, readWith(details, typ, "", asked));
 
     var body: std.Io.Writer.Allocating = .init(testing.allocator);
     defer body.deinit();
     try body.writer.writeAll("{\"access_token\":\"a.b.c\",\"issued_token_type\":\"urn:ietf:params:oauth:token-type:access_token\",\"token_type\":\"Bearer\"}");
-    try testing.expectError(error.NotIdJag, readIssued(testing.allocator, 200, body.written(), asked, .{ .now = now }));
+    try expect.failure(error.NotIdJag, readIssued(testing.allocator, 200, body.written(), asked, .{ .now = now }));
     const refused = try readIssued(testing.allocator, 400, "{\"error\":\"invalid_grant\"}", asked, .{ .now = now });
-    try testing.expectEqual(errors.Code.invalid_grant, refused.refused.code);
+    try expect.equal(errors.Code.invalid_grant, refused.refused.code);
 }
 
 test "the redemption's access token: for the resource, no more scope than the ID-JAG, no refresh token kept" {
@@ -464,13 +465,13 @@ test "the redemption's access token: for the resource, no more scope than the ID
     try testing.expectEqualStrings("at", narrowed.tokens.access_token);
     // The ID-JAG's scope when the answer names none.
     try testing.expectEqualStrings("files:read", narrowed.tokens.scope.?);
-    try testing.expectEqual(@as(?[]const u8, null), narrowed.tokens.refresh_token);
-    try testing.expectError(error.WrongScope, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"scope\":\"files:read admin\"}", &granted, asked.resource, options));
-    try testing.expectError(error.WrongResource, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"resource\":[\"https://mcp.example/mcp\",\"x\"]}", &granted, asked.resource, options));
-    try testing.expectError(error.AuthorizationDetails, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"authorization_details\":[{}]}", &granted, asked.resource, options));
-    try testing.expectError(error.UnsupportedTokenType, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"DPoP\"}", &granted, asked.resource, options));
+    try expect.equal(@as(?[]const u8, null), narrowed.tokens.refresh_token);
+    try expect.failure(error.WrongScope, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"scope\":\"files:read admin\"}", &granted, asked.resource, options));
+    try expect.failure(error.WrongResource, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"resource\":[\"https://mcp.example/mcp\",\"x\"]}", &granted, asked.resource, options));
+    try expect.failure(error.AuthorizationDetails, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"authorization_details\":[{}]}", &granted, asked.resource, options));
+    try expect.failure(error.UnsupportedTokenType, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"DPoP\"}", &granted, asked.resource, options));
     const refused = try readRedemption(testing.allocator, 400, "{\"error\":\"invalid_grant\"}", &granted, asked.resource, options);
-    try testing.expectEqual(errors.Code.invalid_grant, refused.refused.code);
+    try expect.equal(errors.Code.invalid_grant, refused.refused.code);
 }
 
 test "scope tokens: single spaces, the allowed characters, each once" {

@@ -98,6 +98,7 @@ pub fn readResponse(status: u16, body: []const u8, options: ReadOptions) ReadErr
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "RFC 9126 §2.1's request: the authorization parameters, client_id once" {
     const context: client_auth.Context = .{ .issuer = "https://as.example", .now = .{ .nanoseconds = 0 } };
@@ -108,14 +109,14 @@ test "RFC 9126 §2.1's request: the authorization parameters, client_id once" {
     try testing.expect(basic.authorization != null);
     var public = try request(testing.allocator, testing.io, .{ .id = "s6BhdRkqt3" }, ask, context);
     defer public.deinit();
-    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, public.body.expose(), "client_id="));
+    try expect.equal(@as(usize, 1), std.mem.count(u8, public.body.expose(), "client_id="));
 }
 
 test "a 201 is read as the request_uri, anything else as the server's error or refused" {
     const now: ReadOptions = .{ .now = .{ .nanoseconds = 10 * std.time.ns_per_s } };
     const r = try readResponse(201, "{\"request_uri\":\"urn:ietf:params:oauth:request_uri:6esc_11ACC5bwc014ltc14eY22c\",\"expires_in\":60}", now);
     try testing.expectEqualStrings("urn:ietf:params:oauth:request_uri:6esc_11ACC5bwc014ltc14eY22c", r.pushed.request_uri.slice());
-    try testing.expectEqual(@as(i64, 70), r.pushed.expires_at);
+    try expect.equal(@as(i64, 70), r.pushed.expires_at);
     const cases = [_][]const u8{
         "{\"expires_in\":60}",
         "{\"request_uri\":\"\",\"expires_in\":60}",
@@ -125,10 +126,10 @@ test "a 201 is read as the request_uri, anything else as the server's error or r
         "{\"request_uri\":\"urn:x\",\"request_uri\":\"urn:y\",\"expires_in\":60}",
         "[]",
     };
-    for (cases) |body| try testing.expectError(error.InvalidResponse, readResponse(201, body, now));
-    try testing.expectError(error.UnexpectedStatus, readResponse(200, "{\"request_uri\":\"urn:x\",\"expires_in\":60}", now));
+    for (cases) |body| try expect.failure(error.InvalidResponse, readResponse(201, body, now));
+    try expect.failure(error.UnexpectedStatus, readResponse(200, "{\"request_uri\":\"urn:x\",\"expires_in\":60}", now));
     const refused = try readResponse(400, "{\"error\":\"invalid_request\",\"error_description\":\"The redirect_uri is not valid for the given client\"}", now);
-    try testing.expectEqual(errors.Code.invalid_request, refused.refused.code);
+    try expect.equal(errors.Code.invalid_request, refused.refused.code);
 }
 
 test "a pushed request object (RFC 9126 §3): request beside the client's authentication, client_id once" {

@@ -3,6 +3,7 @@
 //! and §5, RFC 8037 §3.2). `none` is not one of them, nor JWE's `RSA1_5`:
 //! no value of these types spells either.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const cloak = @import("cloak");
 
 pub const Algorithm = enum {
@@ -289,20 +290,20 @@ test "names are the registered ones and parse back exactly" {
     try std.testing.expectEqualStrings("EdDSA", Algorithm.eddsa.name());
     try std.testing.expectEqualStrings("ML-DSA-65", Algorithm.ml_dsa_65.name());
     inline for (comptime std.enums.values(Algorithm)) |a| {
-        try std.testing.expectEqual(a, Algorithm.parse(a.name()).?);
+        try expect.equal(a, Algorithm.parse(a.name()).?);
     }
-    try std.testing.expectEqual(@as(?Algorithm, null), Algorithm.parse("none"));
-    try std.testing.expectEqual(@as(?Algorithm, null), Algorithm.parse("hs256"));
-    try std.testing.expectEqual(@as(?Algorithm, null), Algorithm.parse("ES256K"));
-    try std.testing.expectEqual(@as(?Algorithm, null), Algorithm.parse("ml-dsa-44"));
+    try expect.equal(@as(?Algorithm, null), Algorithm.parse("none"));
+    try expect.equal(@as(?Algorithm, null), Algorithm.parse("hs256"));
+    try expect.equal(@as(?Algorithm, null), Algorithm.parse("ES256K"));
+    try expect.equal(@as(?Algorithm, null), Algorithm.parse("ml-dsa-44"));
 }
 
 test "JWE names are the registered ones and parse back; RSA1_5 and the A192 variants spell nothing" {
-    inline for (comptime std.enums.values(KeyManagement)) |a| try std.testing.expectEqual(a, KeyManagement.parse(a.name()).?);
-    inline for (comptime std.enums.values(ContentEncryption)) |e| try std.testing.expectEqual(e, ContentEncryption.parse(e.name()).?);
+    inline for (comptime std.enums.values(KeyManagement)) |a| try expect.equal(a, KeyManagement.parse(a.name()).?);
+    inline for (comptime std.enums.values(ContentEncryption)) |e| try expect.equal(e, ContentEncryption.parse(e.name()).?);
     for ([_][]const u8{ "RSA1_5", "A192KW", "A192GCMKW", "ECDH-ES+A192KW", "PBES2-HS384+A192KW", "rsa-oaep" }) |name| {
-        try std.testing.expectEqual(@as(?KeyManagement, null), KeyManagement.parse(name));
+        try expect.equal(@as(?KeyManagement, null), KeyManagement.parse(name));
     }
-    for ([_][]const u8{ "A192GCM", "A192CBC-HS384", "a128gcm" }) |name| try std.testing.expectEqual(@as(?ContentEncryption, null), ContentEncryption.parse(name));
-    try std.testing.expectEqual(@as(usize, 64), ContentEncryption.a256cbc_hs512.keyLength());
+    for ([_][]const u8{ "A192GCM", "A192CBC-HS384", "a128gcm" }) |name| try expect.equal(@as(?ContentEncryption, null), ContentEncryption.parse(name));
+    try expect.equal(@as(usize, 64), ContentEncryption.a256cbc_hs512.keyLength());
 }

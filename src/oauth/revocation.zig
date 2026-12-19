@@ -60,6 +60,7 @@ pub fn readResponse(status: u16, body: []const u8, options: ReadOptions) ReadErr
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "RFC 7009 §2.1's request: the token, its hint, the client's credentials" {
     const context: client_auth.Context = .{ .issuer = "https://as.example", .now = .{ .nanoseconds = 0 } };
@@ -73,14 +74,14 @@ test "RFC 7009 §2.1's request: the token, its hint, the client's credentials" {
 }
 
 test "a 2xx is revoked whatever its body; another status is the server's error or unexpected" {
-    try testing.expectEqual(Response.revoked, try readResponse(200, "", .{}));
-    try testing.expectEqual(Response.revoked, try readResponse(200, "<html>ok</html>", .{}));
-    try testing.expectEqual(Response.revoked, try readResponse(204, "", .{}));
+    try expect.equal(Response.revoked, try readResponse(200, "", .{}));
+    try expect.equal(Response.revoked, try readResponse(200, "<html>ok</html>", .{}));
+    try expect.equal(Response.revoked, try readResponse(204, "", .{}));
     const refused = try readResponse(400, "{\"error\":\"unsupported_token_type\"}", .{});
-    try testing.expectEqual(errors.Code.unsupported_token_type, refused.refused.code);
+    try expect.equal(errors.Code.unsupported_token_type, refused.refused.code);
     const later = try readResponse(503, "{\"error\":\"temporarily_unavailable\"}", .{});
-    try testing.expectEqual(errors.Code.temporarily_unavailable, later.refused.code);
-    try testing.expectError(error.UnexpectedStatus, readResponse(503, "", .{}));
-    try testing.expectError(error.UnexpectedStatus, readResponse(401, "{\"error\":7}", .{}));
-    try testing.expectError(error.TooLarge, readResponse(200, "xx", .{ .max_bytes = .literal("1B") }));
+    try expect.equal(errors.Code.temporarily_unavailable, later.refused.code);
+    try expect.failure(error.UnexpectedStatus, readResponse(503, "", .{}));
+    try expect.failure(error.UnexpectedStatus, readResponse(401, "{\"error\":7}", .{}));
+    try expect.failure(error.TooLarge, readResponse(200, "xx", .{ .max_bytes = .literal("1B") }));
 }

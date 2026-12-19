@@ -118,6 +118,7 @@ fn string(w: *std.Io.Writer, value: []const u8) !void {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const test_request: authorize.Request = .{
     .client_id = "s6BhdRkqt3",
@@ -159,9 +160,9 @@ test "a request object carries every parameter as a claim, signed for the issuer
     try testing.expectEqualStrings("code", v.claims.response_type);
     try testing.expectEqualStrings("s6BhdRkqt3", v.claims.client_id);
     try testing.expectEqualStrings("S256", v.claims.code_challenge_method);
-    try testing.expectEqual(@as(usize, 2), v.claims.resource.len);
+    try expect.equal(@as(usize, 2), v.claims.resource.len);
     try testing.expectEqualStrings("login \"now\"", v.claims.prompt);
-    try testing.expectEqual(@as(?i64, 1_700_000_060), v.registered.exp);
+    try expect.equal(@as(?i64, 1_700_000_060), v.registered.exp);
 }
 
 test "an encrypted request object is the signed one inside a JWE to the server" {
@@ -175,7 +176,7 @@ test "an encrypted request object is the signed one inside a JWE to the server" 
         .signer = .{ .hmac = .{ .alg = .hs256, .secret = &secret } },
         .encryption = .{ .recipient = .{ .alg = .a128kw, .key = .{ .key = clearance.Key.hmac(&kek) } }, .enc = .a128gcm },
     }, now);
-    try testing.expectEqual(@as(usize, 4), std.mem.count(u8, out.written(), "."));
+    try expect.equal(@as(usize, 4), std.mem.count(u8, out.written(), "."));
     var scratch: [jwe.scratchLength(4096)]u8 = undefined;
     const decryption: jwt.Decryption = .{ .keys = &.{.{ .material = .{ .secret = &kek } }}, .options = .{ .key_algorithms = &.{.a128kw}, .encryptions = &.{.a128gcm} } };
     const v = try jwt.verifyNested(struct { state: []const u8 }, testing.io, out.written(), decryption, &.{clearance.Key.hmac(&secret)}, .{
@@ -186,7 +187,7 @@ test "an encrypted request object is the signed one inside a JWE to the server" 
     }, now, &scratch);
     try testing.expectEqualStrings("af0ifjsldkj", v.claims.state);
     // A recipient key that does not fit its algorithm.
-    try testing.expectError(error.InvalidKey, write(gpa, testing.io, &out.writer, "https://server.example.com", test_request, .{
+    try expect.failure(error.InvalidKey, write(gpa, testing.io, &out.writer, "https://server.example.com", test_request, .{
         .signer = .{ .hmac = .{ .alg = .hs256, .secret = &secret } },
         .encryption = .{ .recipient = .{ .alg = .a256kw, .key = .{ .key = clearance.Key.hmac(&kek) } }, .enc = .a128gcm },
     }, now));

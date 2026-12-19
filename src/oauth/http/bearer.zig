@@ -8,6 +8,7 @@
 //! why (RFC 6750 §3, RFC 9449 §7.1) and where this resource's metadata is
 //! (RFC 9728 §5.1).
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const time = @import("clearance").time;
 const uplink = @import("uplink");
 const clearance = @import("clearance");
@@ -333,15 +334,15 @@ fn bearerToken(rest: []const u8) Extracted {
 
 test "the token is read from a Bearer or DPoP value alone" {
     try std.testing.expectEqualStrings("mF_9.B5f-4.1JqM", credentials("Bearer mF_9.B5f-4.1JqM").token.token);
-    try std.testing.expectEqual(Scheme.bearer, credentials("Bearer mF_9.B5f-4.1JqM").token.scheme);
+    try expect.equal(Scheme.bearer, credentials("Bearer mF_9.B5f-4.1JqM").token.scheme);
     try std.testing.expectEqualStrings("abc==", credentials("bearer   abc==").token.token);
-    try std.testing.expectEqual(Scheme.dpop, credentials("DPoP Kz~8mXK1EalYznwH-LC-1fBAo.4Ljp~zsPE_NeO.gxU").token.scheme);
-    try std.testing.expectEqual(Credentials.none, credentials(null));
-    try std.testing.expectEqual(Credentials.none, credentials("Basic dXNlcjpwdw=="));
-    try std.testing.expectEqual(Credentials.malformed, credentials("Bearer"));
-    try std.testing.expectEqual(Credentials.malformed, credentials("DPoP"));
-    try std.testing.expectEqual(Credentials.malformed, credentials("Bearer "));
-    try std.testing.expectEqual(Credentials.malformed, credentials("Bearer a b"));
-    try std.testing.expectEqual(Credentials.malformed, credentials("Bearer a=b"));
-    try std.testing.expectEqual(Credentials.malformed, credentials("Bearer \"a\""));
+    try expect.equal(Scheme.dpop, credentials("DPoP Kz~8mXK1EalYznwH-LC-1fBAo.4Ljp~zsPE_NeO.gxU").token.scheme);
+    try expect.equal(Credentials.none, credentials(null));
+    try expect.equal(Credentials.none, credentials("Basic dXNlcjpwdw=="));
+    try expect.equal(Credentials.malformed, credentials("Bearer"));
+    try expect.equal(Credentials.malformed, credentials("DPoP"));
+    try expect.equal(Credentials.malformed, credentials("Bearer "));
+    try expect.equal(Credentials.malformed, credentials("Bearer a b"));
+    try expect.equal(Credentials.malformed, credentials("Bearer a=b"));
+    try expect.equal(Credentials.malformed, credentials("Bearer \"a\""));
 }

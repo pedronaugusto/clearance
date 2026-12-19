@@ -2,6 +2,7 @@
 //! §3.2.2) as a value: what the server said, kept whole, never folded into a
 //! Zig error name. It holds its text inline, so it needs no owner.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const strand = @import("strand");
 
 /// The registered codes, and `other` for any name the server coins.
@@ -131,15 +132,15 @@ pub fn fromParts(name: []const u8, description: ?[]const u8, uri: ?[]const u8) ?
 test "an error body is read whole, its code named or kept as written" {
     var scratch: [512]u8 = undefined;
     const e = readJson("{\"error\":\"invalid_grant\",\"error_description\":\"code \\\"used\\\"\",\"x\":1}", &scratch).?;
-    try std.testing.expectEqual(Code.invalid_grant, e.code);
+    try expect.equal(Code.invalid_grant, e.code);
     try std.testing.expectEqualStrings("code \"used\"", e.description.slice());
     const other = readJson("{\"error\":\"quota_exceeded\"}", &scratch).?;
-    try std.testing.expectEqual(Code.other, other.code);
+    try expect.equal(Code.other, other.code);
     try std.testing.expectEqualStrings("quota_exceeded", other.name.slice());
-    try std.testing.expectEqual(@as(?ErrorResponse, null), readJson("{\"access_token\":\"x\"}", &scratch));
-    try std.testing.expectEqual(@as(?ErrorResponse, null), readJson("{\"error\":\"\"}", &scratch));
+    try expect.equal(@as(?ErrorResponse, null), readJson("{\"access_token\":\"x\"}", &scratch));
+    try expect.equal(@as(?ErrorResponse, null), readJson("{\"error\":\"\"}", &scratch));
     const long: [300]u8 = @splat('a');
     const cut = fromParts("x", &long, null).?;
     try std.testing.expect(cut.description.cut);
-    try std.testing.expectEqual(@as(usize, 256), cut.description.slice().len);
+    try expect.equal(@as(usize, 256), cut.description.slice().len);
 }

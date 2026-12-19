@@ -2,6 +2,7 @@
 //! registered claims by type before value, the type header when the profile
 //! has one, the time claims against a clock the caller gives.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const time = @import("time.zig");
 const aegis = @import("aegis");
 
@@ -526,7 +527,7 @@ test "a replay set refuses an identifier within its life, takes it again after, 
     try std.testing.expect(!try r.record(io, a, 100, 99));
     try std.testing.expect(try r.record(io, a, 200, 100));
     try std.testing.expect(try r.record(io, replayId("key-a", "j2"), 150, 100));
-    try std.testing.expectError(error.Full, r.record(io, replayId("key-a", "j3"), 150, 120));
+    try expect.failure(error.Full, r.record(io, replayId("key-a", "j3"), 150, 120));
     // Past the second identifier's end its place is free.
     try std.testing.expect(try r.record(io, replayId("key-a", "j3"), 300, 150));
 }

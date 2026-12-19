@@ -175,6 +175,7 @@ fn printable(code: []const u8) bool {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "RFC 8628 §3.2's answer is read: expiry from now, the interval, the URIs checked" {
     var response = try readAuthorization(testing.allocator, 200,
@@ -188,8 +189,8 @@ test "RFC 8628 §3.2's answer is read: expiry from now, the interval, the URIs c
     try testing.expectEqualStrings("WDJB-MJHT", a.user_code);
     try testing.expectEqualStrings("https://example.com/device", a.verification_uri);
     try testing.expectEqualStrings("https://example.com/device?user_code=WDJB-MJHT", a.verification_uri_complete.?);
-    try testing.expectEqual(@as(i64, 1900), a.expires_at);
-    try testing.expectEqual(@as(u32, 5), a.interval);
+    try expect.equal(@as(i64, 1900), a.expires_at);
+    try expect.equal(@as(u32, 5), a.interval);
     try testing.expect(!a.expired(.{ .nanoseconds = 1899 * std.time.ns_per_s }));
     try testing.expect(a.expired(.{ .nanoseconds = 1900 * std.time.ns_per_s }));
 
@@ -197,10 +198,10 @@ test "RFC 8628 §3.2's answer is read: expiry from now, the interval, the URIs c
     var google = try readAuthorization(testing.allocator, 200, "{\"device_code\":\"d\",\"user_code\":\"GQVQ-JKEC\",\"verification_url\":\"https://www.google.com/device\",\"expires_in\":1800}", .{ .now = .{ .nanoseconds = 0 } });
     defer google.authorization.deinit();
     try testing.expectEqualStrings("https://www.google.com/device", google.authorization.verification_uri);
-    try testing.expectEqual(@as(u32, 5), google.authorization.interval);
+    try expect.equal(@as(u32, 5), google.authorization.interval);
     var zero = try readAuthorization(testing.allocator, 200, "{\"device_code\":\"d\",\"user_code\":\"u\",\"verification_uri\":\"https://a.example/d\",\"expires_in\":60,\"interval\":0}", .{ .now = .{ .nanoseconds = 0 } });
     defer zero.authorization.deinit();
-    try testing.expectEqual(@as(u32, 1), zero.authorization.interval);
+    try expect.equal(@as(u32, 1), zero.authorization.interval);
 }
 
 test "an answer that is not a device authorization is refused" {
@@ -222,11 +223,11 @@ test "an answer that is not a device authorization is refused" {
         "{\"device_code\":\"d\",\"user_code\":\"\",\"verification_uri\":\"https://a.example/d\",\"expires_in\":60}",
         "[]",
     };
-    for (cases) |body| try testing.expectError(error.InvalidResponse, readAuthorization(testing.allocator, 200, body, now));
-    try testing.expectError(error.UnexpectedStatus, readAuthorization(testing.allocator, 502, "<html>", now));
+    for (cases) |body| try expect.failure(error.InvalidResponse, readAuthorization(testing.allocator, 200, body, now));
+    try expect.failure(error.UnexpectedStatus, readAuthorization(testing.allocator, 502, "<html>", now));
     const refused = try readAuthorization(testing.allocator, 400, "{\"error\":\"invalid_client\"}", now);
-    try testing.expectEqual(errors.Code.invalid_client, refused.refused.code);
-    try testing.expectError(error.TooLarge, readAuthorization(testing.allocator, 200, "{}", .{ .now = now.now, .max_bytes = .literal("1B") }));
+    try expect.equal(errors.Code.invalid_client, refused.refused.code);
+    try expect.failure(error.TooLarge, readAuthorization(testing.allocator, 200, "{}", .{ .now = now.now, .max_bytes = .literal("1B") }));
 }
 
 test "the request carries the scope, the resources and the client" {

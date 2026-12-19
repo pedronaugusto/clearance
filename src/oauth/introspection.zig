@@ -127,6 +127,7 @@ fn digest(text: ?[]const u8) ?[32]u8 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "RFC 7662 §2.2's answer is read, its audience one or several" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -140,31 +141,31 @@ test "RFC 7662 §2.2's answer is read, its audience one or several" {
     try testing.expect(i.active);
     try testing.expectEqualStrings("read write dolphin", i.scope.?);
     try testing.expect(i.hasAudience("https://protected.example.net/resource"));
-    try testing.expectEqual(@as(?i64, 1419356238), i.exp);
+    try expect.equal(@as(?i64, 1419356238), i.exp);
     try testing.expect(!i.bound);
     const several = try readResponse(a, 200, "{\"active\":true,\"aud\":[\"a\",\"b\"],\"cnf\":{\"jkt\":\"x\"}}", .{});
     try testing.expect(several.introspected.hasAudience("b"));
     try testing.expect(several.introspected.bound);
-    try testing.expectEqual(@as(?[32]u8, null), several.introspected.jkt);
+    try expect.equal(@as(?[32]u8, null), several.introspected.jkt);
     const bound = try readResponse(a, 200, "{\"active\":true,\"cnf\":{\"jkt\":\"0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I\"}}", .{});
     try testing.expect(bound.introspected.jkt != null);
-    try testing.expectError(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"cnf\":{\"jkt\":7}}", .{}));
+    try expect.failure(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"cnf\":{\"jkt\":7}}", .{}));
     const inactive = try readResponse(a, 200, "{\"active\":false,\"scope\":\"x\"}", .{});
     try testing.expect(!inactive.introspected.active);
-    try testing.expectEqual(@as(?[]const u8, null), inactive.introspected.scope);
+    try expect.equal(@as(?[]const u8, null), inactive.introspected.scope);
 }
 
 test "an answer of the wrong shape is refused" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try testing.expectError(error.InvalidResponse, readResponse(a, 200, "{\"active\":\"true\"}", .{}));
-    try testing.expectError(error.InvalidResponse, readResponse(a, 200, "{\"scope\":\"x\"}", .{}));
-    try testing.expectError(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"exp\":\"1\"}", .{}));
-    try testing.expectError(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"aud\":[1]}", .{}));
-    try testing.expectError(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"active\":false}", .{}));
+    try expect.failure(error.InvalidResponse, readResponse(a, 200, "{\"active\":\"true\"}", .{}));
+    try expect.failure(error.InvalidResponse, readResponse(a, 200, "{\"scope\":\"x\"}", .{}));
+    try expect.failure(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"exp\":\"1\"}", .{}));
+    try expect.failure(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"aud\":[1]}", .{}));
+    try expect.failure(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"active\":false}", .{}));
     const refused = try readResponse(a, 401, "{\"error\":\"invalid_client\"}", .{});
-    try testing.expectEqual(errors.Code.invalid_client, refused.refused.code);
+    try expect.equal(errors.Code.invalid_client, refused.refused.code);
 }
 
 test "the request carries the token and the resource server's credentials" {

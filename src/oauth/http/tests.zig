@@ -8,6 +8,7 @@ const shakedown = @import("shakedown");
 const oauth = @import("../../oauth.zig");
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Io = std.Io;
 const form = uplink.wire.form;
 
@@ -464,11 +465,11 @@ test "discovery: the issuer's locations in order, a 4xx trying the next, a wrong
 
     const evil = try std.mem.concat(gpa, u8, &.{ p.base, "/evil" });
     defer gpa.free(evil);
-    try testing.expectError(error.IssuerMismatch, oauth.discover(gpa, io, &http, evil, .{}));
+    try expect.failure(error.IssuerMismatch, oauth.discover(gpa, io, &http, evil, .{}));
     const none = try std.mem.concat(gpa, u8, &.{ p.base, "/none" });
     defer gpa.free(none);
-    try testing.expectError(error.NotFound, oauth.discover(gpa, io, &http, none, .{}));
-    try testing.expectError(error.InvalidUrl, oauth.discover(gpa, io, &http, "http://as.example", .{}));
+    try expect.failure(error.NotFound, oauth.discover(gpa, io, &http, none, .{}));
+    try expect.failure(error.InvalidUrl, oauth.discover(gpa, io, &http, "http://as.example", .{}));
 
     // The resource's metadata: the inserted location 404s, the root names
     // the origin, which speaks for `/mcp` as an ancestor (MCP's rule).
@@ -477,7 +478,7 @@ test "discovery: the issuer's locations in order, a 4xx trying the next, a wrong
     var resource = try oauth.discoverResource(gpa, io, &http, mcp, null, .ancestor, .{});
     defer resource.deinit();
     try testing.expectEqualStrings(p.base, resource.value.authorization_servers.?[0]);
-    try testing.expectError(error.ResourceMismatch, oauth.discoverResource(gpa, io, &http, mcp, null, .exact, .{}));
+    try expect.failure(error.ResourceMismatch, oauth.discoverResource(gpa, io, &http, mcp, null, .exact, .{}));
     const named = try std.mem.concat(gpa, u8, &.{ p.base, "/.well-known/oauth-protected-resource" });
     defer gpa.free(named);
     var from_challenge = try oauth.discoverResource(gpa, io, &http, mcp, named, .ancestor, .{});
@@ -491,7 +492,7 @@ test "discovery: the issuer's locations in order, a 4xx trying the next, a wrong
         .{ .name = "www-authenticate", .value = "Bearer error=\"insufficient_scope\", scope=\"files:write\", resource_metadata=\"https://rs.example/m\"" },
     });
     const bearer = (try oauth.bearerChallenge(arena.allocator(), &fields)).?;
-    try testing.expectEqual(oauth.errors.Code.insufficient_scope, bearer.@"error".?);
+    try expect.equal(oauth.errors.Code.insufficient_scope, bearer.@"error".?);
     var scope: [64]u8 = undefined;
     var w: std.Io.Writer = .fixed(&scope);
     try oauth.challenge.writeStepUp(&w, "files:read", bearer.scope.?);
@@ -538,11 +539,11 @@ test "the code flow: PKCE, state, iss and the resource carried to the token endp
     try testing.expectEqualStrings("mcp", set.scope.?);
 
     // A redirect forged for another state is refused before any request.
-    try testing.expectError(error.StateMismatch, flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, "http://127.0.0.1:9/cb?code=c0de&state=other", .{}));
+    try expect.failure(error.StateMismatch, flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, "http://127.0.0.1:9/cb?code=c0de&state=other", .{}));
     // One from another server is refused by `iss` (RFC 9207).
     var forged: [256]u8 = undefined;
     const mixed = try std.mem.print(&forged, "http://127.0.0.1:9/cb?code=c0de&state={s}&iss=https%3A%2F%2Fevil.example", .{flow.state});
-    try testing.expectError(error.IssuerMismatch, flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, mixed, .{}));
+    try expect.failure(error.IssuerMismatch, flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, mixed, .{}));
 
     var refreshed = try oauth.refresh(gpa, io, &http, &server.value, .{ .id = "app" }, &set, .{ .resources = &.{"https://rs.example/mcp"} });
     defer refreshed.tokens.deinit();
@@ -589,10 +590,10 @@ test "a pushed authorization request: the parameters pushed, the browser sent wi
     // is never sent a plain request.
     url_out.clearRetainingCapacity();
     const refused = try oauth.AuthorizationFlow.push(gpa, io, &http, &server.value, .{ .id = "app" }, .{ .client_id = "app", .redirect_uri = "https://elsewhere.example/cb" }, &url_out.writer, .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_request, refused.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_request, refused.refused.code);
     var strict = server.value;
     strict.require_pushed_authorization_requests = true;
-    try testing.expectError(error.PushRequired, oauth.AuthorizationFlow.begin(gpa, io, &strict, begin, &url_out.writer));
+    try expect.failure(error.PushRequired, oauth.AuthorizationFlow.begin(gpa, io, &strict, begin, &url_out.writer));
 }
 
 test "client credentials with Basic, refused with the server's error when the secret is wrong" {
@@ -609,7 +610,7 @@ test "client credentials with Basic, refused with the server's error when the se
     defer ok.tokens.deinit();
     try testing.expectEqualStrings("cc", ok.tokens.access_token);
     const refused = try oauth.clientCredentials(gpa, io, &http, &server.value, .{ .id = "s6BhdRkqt3", .credentials = .{ .client_secret_basic = "wrong" } }, null, .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_client, refused.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_client, refused.refused.code);
 }
 
 test "device authorization: the codes shown, polled through pending and slow_down, then the tokens" {
@@ -631,11 +632,11 @@ test "device authorization: the codes shown, polled through pending and slow_dow
     try testing.expectEqualStrings("WDJB-MJHT", flow.authorization.user_code);
     var buffer: [128]u8 = undefined;
     try testing.expectEqualStrings(p.url(&buffer, "/activate"), flow.authorization.verification_uri);
-    try testing.expectEqual(@as(u32, 1), flow.authorization.interval);
-    try testing.expectEqual(oauth.DeviceFlow.Poll.pending, try flow.poll(gpa, io, &http, &server.value, client, .{}));
-    try testing.expectEqual(oauth.DeviceFlow.Poll.slow_down, try flow.poll(gpa, io, &http, &server.value, client, .{}));
+    try expect.equal(@as(u32, 1), flow.authorization.interval);
+    try expect.equal(oauth.DeviceFlow.Poll.pending, try flow.poll(gpa, io, &http, &server.value, client, .{}));
+    try expect.equal(oauth.DeviceFlow.Poll.slow_down, try flow.poll(gpa, io, &http, &server.value, client, .{}));
     // Five seconds more, as RFC 8628 §3.5 asks.
-    try testing.expectEqual(@as(u32, 6), flow.authorization.interval);
+    try expect.equal(@as(u32, 6), flow.authorization.interval);
     var polled = try flow.poll(gpa, io, &http, &server.value, client, .{});
     defer polled.tokens.deinit();
     try testing.expectEqualStrings("dev-at", polled.tokens.access_token);
@@ -651,7 +652,7 @@ test "device authorization: the codes shown, polled through pending and slow_dow
     defer waited.tokens.deinit();
     try testing.expectEqualStrings("dev-at2", waited.tokens.access_token);
     try testing.expect(started.durationTo(Io.Clock.awake.now(io)).toMilliseconds() >= 2000);
-    try testing.expectEqual(@as(u32, 2), p.device_polls);
+    try expect.equal(@as(u32, 2), p.device_polls);
 }
 
 /// `testing.io` with timed waits that end halfway to their deadline, as a
@@ -696,7 +697,7 @@ test "device authorization: the interval passes on the awake clock when a timed 
     try testing.expectEqualStrings("dev-at", waited.tokens.access_token);
     // Two polls, each after a full second.
     try testing.expect(started.durationTo(Io.Clock.awake.now(testing.io)).toMilliseconds() >= 2000);
-    try testing.expectEqual(@as(u32, 2), p.device_polls);
+    try expect.equal(@as(u32, 2), p.device_polls);
 }
 
 test "device authorization: a refusal ends the wait, and codes about to expire are not polled" {
@@ -714,17 +715,17 @@ test "device authorization: a refusal ends the wait, and codes about to expire a
     var denied = try oauth.DeviceFlow.begin(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{}, .{});
     defer denied.flow.deinit();
     const answer = try denied.flow.wait(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{});
-    try testing.expectEqual(oauth.errors.Code.access_denied, answer.refused.code);
+    try expect.equal(oauth.errors.Code.access_denied, answer.refused.code);
 
     p.device_polls = 0;
     p.device_expires_in = 1;
     var short = try oauth.DeviceFlow.begin(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{}, .{});
     defer short.flow.deinit();
-    try testing.expectError(error.Expired, short.flow.wait(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{}));
-    try testing.expectEqual(@as(u32, 0), p.device_polls);
+    try expect.failure(error.Expired, short.flow.wait(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{}));
+    try expect.equal(@as(u32, 0), p.device_polls);
 
     const refused = try oauth.DeviceFlow.begin(gpa, io, &http, &server.value, .{ .id = "someone" }, .{}, .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_client, refused.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_client, refused.refused.code);
 }
 
 test "revocation: the refresh token revoked, then the store forgets it; a refusal and a 503 are the server's" {
@@ -746,16 +747,16 @@ test "revocation: the refresh token revoked, then the store forgets it; a refusa
     defer set.deinit();
     try tokens.save(io, "srv", &set);
     // A sign-out: the grant ended at the server, then forgotten here.
-    try testing.expectEqual(oauth.revocation.Response.revoked, try oauth.revoke(gpa, io, &http, &server.value, app, set.refresh_token.?, .refresh_token, .{}));
+    try expect.equal(oauth.revocation.Response.revoked, try oauth.revoke(gpa, io, &http, &server.value, app, set.refresh_token.?, .refresh_token, .{}));
     try tokens.forget(io, "srv");
     try testing.expectEqualStrings("rt1", p.revoked);
-    try testing.expectEqual(@as(?oauth.TokenSet, null), try tokens.load(io, gpa, "srv"));
+    try expect.equal(@as(?oauth.TokenSet, null), try tokens.load(io, gpa, "srv"));
 
     const unsupported = try oauth.revoke(gpa, io, &http, &server.value, app, "jwt-at", .access_token, .{});
-    try testing.expectEqual(oauth.errors.Code.unsupported_token_type, unsupported.refused.code);
+    try expect.equal(oauth.errors.Code.unsupported_token_type, unsupported.refused.code);
     const stranger = try oauth.revoke(gpa, io, &http, &server.value, .{ .id = "stranger" }, "rt1", null, .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_client, stranger.refused.code);
-    try testing.expectError(error.UnexpectedStatus, oauth.revoke(gpa, io, &http, &server.value, app, "busy", null, .{}));
+    try expect.equal(oauth.errors.Code.invalid_client, stranger.refused.code);
+    try expect.failure(error.UnexpectedStatus, oauth.revoke(gpa, io, &http, &server.value, app, "busy", null, .{}));
 }
 
 /// RFC 7515 A.3's P-256 key, the client's DPoP key.
@@ -779,17 +780,17 @@ test "DPoP: the server's nonce learned and sent again, a bound token, its proof 
     var response = try oauth.clientCredentials(gpa, io, &http, &server.value, .{ .id = "dpop-app" }, null, .{ .dpop = &session });
     defer response.tokens.deinit();
     const set = &response.tokens;
-    try testing.expectEqual(oauth.token.TokenType.dpop, set.token_type);
-    try testing.expectEqual(@as(u32, 2), p.dpop_requests);
+    try expect.equal(oauth.token.TokenType.dpop, set.token_type);
+    try expect.equal(@as(u32, 2), p.dpop_requests);
     // The nonce is kept: the next request needs one try.
     var again = try oauth.clientCredentials(gpa, io, &http, &server.value, .{ .id = "dpop-app" }, null, .{ .dpop = &session });
     again.tokens.deinit();
-    try testing.expectEqual(@as(u32, 3), p.dpop_requests);
+    try expect.equal(@as(u32, 3), p.dpop_requests);
     // A DPoP token refreshes only with its key.
-    try testing.expectError(error.DpopRequired, oauth.refresh(gpa, io, &http, &server.value, .{ .id = "dpop-app" }, set, .{}));
+    try expect.failure(error.DpopRequired, oauth.refresh(gpa, io, &http, &server.value, .{ .id = "dpop-app" }, set, .{}));
     // Without a proof the server's DPoP answer would be refused, and a
     // bearer answer to a proof is a bearer token.
-    try testing.expectError(error.UnsupportedTokenType, oauth.token.readResponse(gpa, 200, "{\"access_token\":\"a\",\"token_type\":\"DPoP\"}", .{ .now = Io.Clock.real.now(io) }));
+    try expect.failure(error.UnsupportedTokenType, oauth.token.readResponse(gpa, 200, "{\"access_token\":\"a\",\"token_type\":\"DPoP\"}", .{ .now = Io.Clock.real.now(io) }));
 
     var buffer: [128]u8 = undefined;
     var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{});
@@ -809,21 +810,21 @@ test "DPoP: the server's nonce learned and sent again, a bound token, its proof 
     var h = try session.headers(gpa, io, "GET", target, set);
     defer h.deinit();
     const allowed = try verifier.check(io, &http, arena, .{ .authorization = h.authorization.expose(), .dpop = &.{h.dpop}, .method = "GET", .url = target }, &.{"mcp"});
-    try testing.expectEqualSlices(u8, &session.thumbprint(), &allowed.allowed.jkt.?);
+    try expect.equalSlices(u8, &session.thumbprint(), &allowed.allowed.jkt.?);
 
     // The same proof again, a proof for another request, none, or the
     // bound token sent as a bearer token: each refused.
     const replayed = (try verifier.check(io, &http, arena, .{ .authorization = h.authorization.expose(), .dpop = &.{h.dpop}, .method = "GET", .url = target }, &.{})).refused;
-    try testing.expectEqual(oauth.errors.Code.invalid_dpop_proof, replayed.dpop.?.@"error".?);
+    try expect.equal(oauth.errors.Code.invalid_dpop_proof, replayed.dpop.?.@"error".?);
     var other = try session.headers(gpa, io, "POST", target, set);
     defer other.deinit();
     const wrong = (try verifier.check(io, &http, arena, .{ .authorization = other.authorization.expose(), .dpop = &.{other.dpop}, .method = "GET", .url = target }, &.{})).refused;
-    try testing.expectEqual(std.http.Status.unauthorized, wrong.status);
+    try expect.equal(std.http.Status.unauthorized, wrong.status);
     const missing = (try verifier.check(io, &http, arena, .{ .authorization = h.authorization.expose(), .method = "GET", .url = target }, &.{})).refused;
-    try testing.expectEqual(oauth.errors.Code.invalid_dpop_proof, missing.dpop.?.@"error".?);
+    try expect.equal(oauth.errors.Code.invalid_dpop_proof, missing.dpop.?.@"error".?);
     const bearer_value = try std.mem.concat(arena, u8, &.{ "Bearer ", set.access_token });
     const downgraded = (try verifier.check(io, &http, arena, .{ .authorization = bearer_value, .method = "GET", .url = target }, &.{})).refused;
-    try testing.expectEqual(oauth.errors.Code.invalid_token, downgraded.challenge.@"error".?);
+    try expect.equal(oauth.errors.Code.invalid_token, downgraded.challenge.@"error".?);
     var out: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&out);
     try downgraded.write(&w);
@@ -835,7 +836,7 @@ test "DPoP: the server's nonce learned and sent again, a bound token, its proof 
     var first = try session.headers(gpa, io, "GET", target, set);
     defer first.deinit();
     const asked = (try verifier.check(io, &http, arena, .{ .authorization = first.authorization.expose(), .dpop = &.{first.dpop}, .method = "GET", .url = target }, &.{})).refused;
-    try testing.expectEqual(oauth.errors.Code.use_dpop_nonce, asked.dpop.?.@"error".?);
+    try expect.equal(oauth.errors.Code.use_dpop_nonce, asked.dpop.?.@"error".?);
     session.remember(io, target, asked.dpop_nonce.?);
     var second = try session.headers(gpa, io, "GET", target, set);
     defer second.deinit();
@@ -861,7 +862,7 @@ test "UserInfo: JSON for the ID token's subject, a signed answer, a DPoP token s
     defer set.deinit();
     const jane = try oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &set, "u1", .{});
     try testing.expectEqualStrings("Jane Doe", jane.claims.name.?);
-    try testing.expectError(error.WrongSubject, oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &set, "u2", .{}));
+    try expect.failure(error.WrongSubject, oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &set, "u2", .{}));
 
     var keys = try clearance.jwk.KeySet.parse(gpa, "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"k1\",\"x\":\"" ++ ed25519_x ++ "\"}", .{});
     defer keys.deinit();
@@ -869,21 +870,21 @@ test "UserInfo: JSON for the ID token's subject, a signed answer, a DPoP token s
     defer signed_set.deinit();
     const signed = try oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &signed_set, "u1", .{ .signed = .{ .keys = keys.keys, .algorithms = &.{.eddsa}, .client_id = "app" } });
     try testing.expectEqualStrings("Jane Doe", signed.claims.name.?);
-    try testing.expectError(error.InvalidSignature, oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &signed_set, "u1", .{ .signed = .{ .keys = keys.keys, .algorithms = &.{.eddsa}, .client_id = "another" } }));
+    try expect.failure(error.InvalidSignature, oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &signed_set, "u1", .{ .signed = .{ .keys = keys.keys, .algorithms = &.{.eddsa}, .client_id = "another" } }));
 
     var private = try clearance.jwk.PrivateKey.parse(gpa, es256_private_jwk, .{});
     defer private.deinit();
     var session: oauth.dpop.Session = .init(try .fromJwk(&private, null));
     var bound = try oauth.TokenSet.init(gpa, .{ .access_token = "dpop-ui", .token_type = .dpop });
     defer bound.deinit();
-    try testing.expectError(error.DpopRequired, oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &bound, "u1", .{}));
+    try expect.failure(error.DpopRequired, oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &bound, "u1", .{}));
     const proved = try oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &bound, "u1", .{ .dpop = &session });
     try testing.expectEqualStrings("Jane Doe", proved.claims.name.?);
 
     var stale = try oauth.TokenSet.init(gpa, .{ .access_token = "old" });
     defer stale.deinit();
     const refused = try oauth.fetchUserInfo(Standard, arena, io, &http, &server.value, &stale, "u1", .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_token, refused.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_token, refused.refused.code);
     try testing.expectEqualStrings("expired", refused.refused.description.slice());
 }
 
@@ -903,7 +904,7 @@ test "registration with an initial access token" {
     try testing.expectEqualStrings("dyn-1", registered.registered.client_id);
     try testing.expectEqualStrings("s3cret", registered.registered.client_secret.?);
     const refused = try oauth.register(gpa, io, &http, &server.value, meta, .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_token, refused.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_token, refused.refused.code);
 }
 
 test "a store's tokens are refreshed and saved when they expire, forgotten when the grant is spent" {
@@ -922,7 +923,7 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
     const key = "https://rs.example/mcp";
     const client: oauth.Client = .{ .id = "app" };
 
-    try testing.expectEqual(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
+    try expect.equal(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
     const now_s = @divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s);
     {
         var set = try oauth.TokenSet.init(gpa, .{ .access_token = "live", .refresh_token = "rt1", .expires_at = @intCast(now_s + 3600) });
@@ -949,8 +950,8 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
         defer set.deinit();
         try tokens.save(io, key, &set);
     }
-    try testing.expectEqual(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
-    try testing.expectEqual(@as(?oauth.TokenSet, null), try tokens.load(io, gpa, key));
+    try expect.equal(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
+    try expect.equal(@as(?oauth.TokenSet, null), try tokens.load(io, gpa, key));
 }
 
 /// A JWT for `audience`, signed with RFC 8037's key under `kid`.
@@ -1001,7 +1002,7 @@ test "a remote key set is fetched once, kept as its answer says, and fetched aga
     {
         p.mutex.lockUncancelable(io);
         defer p.mutex.unlock(io);
-        try testing.expectEqual(@as(u32, 1), p.jwks_fetches);
+        try expect.equal(@as(u32, 1), p.jwks_fetches);
         p.jwks_kid = "k2";
     }
     token.clearRetainingCapacity();
@@ -1011,7 +1012,7 @@ test "a remote key set is fetched once, kept as its answer says, and fetched aga
     try testing.expectEqualStrings("k1", held.keys[0].kid.?);
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
-    try testing.expectEqual(@as(u32, 2), p.jwks_fetches);
+    try expect.equal(@as(u32, 2), p.jwks_fetches);
 }
 
 test "unknown kids cost one fetch per cooldown, and waiters share one fetch" {
@@ -1040,7 +1041,7 @@ test "unknown kids cost one fetch per cooldown, and waiters share one fetch" {
     var group: Io.Group = .init;
     for (0..8) |_| group.concurrent(io, Asker.run, .{ &keys, io, &http, &failed }) catch return error.SkipZigTest;
     try group.await(io);
-    try testing.expectEqual(@as(u32, 0), failed.load(.monotonic));
+    try expect.equal(@as(u32, 0), failed.load(.monotonic));
 
     var token: std.Io.Writer.Allocating = .init(gpa);
     defer token.deinit();
@@ -1049,12 +1050,12 @@ test "unknown kids cost one fetch per cooldown, and waiters share one fetch" {
     for ([_][]const u8{ "x1", "x2", "x3" }) |kid| {
         token.clearRetainingCapacity();
         try signToken(gpa, io, &token.writer, kid, "rs");
-        try testing.expectError(error.NoKey, keys.verify(void, io, &http, token.written(), validation, Io.Clock.real.now(io), &scratch));
+        try expect.failure(error.NoKey, keys.verify(void, io, &http, token.written(), validation, Io.Clock.real.now(io), &scratch));
     }
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
     // One fetch for the eight, none for the unknown kids within the cooldown.
-    try testing.expectEqual(@as(u32, 1), p.jwks_fetches);
+    try expect.equal(@as(u32, 1), p.jwks_fetches);
 }
 
 test "a failing key server: the set held is used through its grace, and none is refused" {
@@ -1065,9 +1066,9 @@ test "a failing key server: the set held is used through its grace, and none is 
     // Nothing listens on port 9 of loopback.
     var keys = try oauth.RemoteKeySet.init(gpa, "http://127.0.0.1:9/jwks", .{});
     defer keys.deinit();
-    try testing.expectError(error.ConnectionFailed, keys.lease(io, &http, .current));
+    try expect.failure(error.ConnectionFailed, keys.lease(io, &http, .current));
     // Within the cooldown the error is kept, no fetch made.
-    try testing.expectError(error.ConnectionFailed, keys.lease(io, &http, .current));
+    try expect.failure(error.ConnectionFailed, keys.lease(io, &http, .current));
 }
 
 test "introspection answers are kept until the bound, by the token's hash" {
@@ -1097,10 +1098,10 @@ test "introspection answers are kept until the bound, by the token's hash" {
     var order: oauth.Introspector.Locks.Context = .{};
     var held = introspector.entries.acquireOrderedUncancelable(io, &order);
     defer held.deinit(io);
-    try testing.expectEqual(@as(u32, 2), held.value().count());
+    try expect.equal(@as(u32, 2), held.value().count());
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
-    try testing.expectEqual(@as(u32, 3), p.introspections);
+    try expect.equal(@as(u32, 3), p.introspections);
 }
 
 /// Leases the key set once and lets it go.
@@ -1129,7 +1130,7 @@ test "a fetch whose task is canceled is no fetch's outcome: a task waiting on it
         return error.SkipZigTest;
     };
     try io.sleep(.fromMilliseconds(60), .awake);
-    try testing.expectError(error.Canceled, fetching.cancel(io));
+    try expect.failure(error.Canceled, fetching.cancel(io));
     // The waiter takes no stale set and no error from the canceled fetch: it fetches.
     try waiting.await(io);
 }
@@ -1165,28 +1166,28 @@ test "a resource server's bearer check: JWT access tokens with the key set, or i
     try testing.expectEqualStrings("app", allowed.allowed.client_id.?);
 
     const forbidden = (try verifier.check(io, &http, arena, .{ .authorization = token.written() }, &.{ "files:read", "files:write" })).refused;
-    try testing.expectEqual(std.http.Status.forbidden, forbidden.status);
+    try expect.equal(std.http.Status.forbidden, forbidden.status);
     var out: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&out);
     try forbidden.write(&w);
     try testing.expectEqualStrings("Bearer error=\"insufficient_scope\", scope=\"files:read files:write\", resource_metadata=\"https://rs.example/.well-known/oauth-protected-resource/mcp\"", w.buffered());
 
     const anonymous = (try verifier.check(io, &http, arena, .{ .authorization = null }, &.{})).refused;
-    try testing.expectEqual(std.http.Status.unauthorized, anonymous.status);
-    try testing.expectEqual(@as(?oauth.errors.Code, null), anonymous.challenge.@"error");
+    try expect.equal(std.http.Status.unauthorized, anonymous.status);
+    try expect.equal(@as(?oauth.errors.Code, null), anonymous.challenge.@"error");
     try testing.expectEqualStrings(verifier.resource_metadata.?, anonymous.challenge.resource_metadata.?);
     const malformed = (try verifier.check(io, &http, arena, .{ .authorization = "Bearer a b" }, &.{})).refused;
-    try testing.expectEqual(std.http.Status.bad_request, malformed.status);
+    try expect.equal(std.http.Status.bad_request, malformed.status);
 
     // A token for another resource is refused here, as is a forged one.
     token.clearRetainingCapacity();
     try token.writer.writeAll("Bearer ");
     try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://other.example", .sub = "u1", .client_id = "app", .exp = now + 600, .iat = now, .jti = "j2" });
     const elsewhere = (try verifier.check(io, &http, arena, .{ .authorization = token.written() }, &.{})).refused;
-    try testing.expectEqual(oauth.errors.Code.invalid_token, elsewhere.challenge.@"error".?);
+    try expect.equal(oauth.errors.Code.invalid_token, elsewhere.challenge.@"error".?);
     try testing.expectEqualStrings("audience", elsewhere.challenge.error_description.?);
     const forged = (try verifier.check(io, &http, arena, .{ .authorization = "Bearer eyJhbGciOiJFZERTQSJ9.e30.AAAA" }, &.{})).refused;
-    try testing.expectEqual(std.http.Status.unauthorized, forged.status);
+    try expect.equal(std.http.Status.unauthorized, forged.status);
 
     // A certificate-bound token (RFC 8705 §3): taken over the connection
     // whose certificate it names, refused over another or none; an unbound
@@ -1222,7 +1223,7 @@ test "a resource server's bearer check: JWT access tokens with the key set, or i
     // A token the server will not introspect is the client's to fix: a 401,
     // not the 503 of a server that failed.
     const unsupported = (try asking.check(io, &http, arena, .{ .authorization = "Bearer eyJ.structured.jwt" }, &.{})).refused;
-    try testing.expectEqual(std.http.Status.unauthorized, unsupported.status);
+    try expect.equal(std.http.Status.unauthorized, unsupported.status);
     try testing.expectEqualStrings("unsupported_token_type", unsupported.challenge.error_description.?);
 }
 
@@ -1256,7 +1257,7 @@ test "an ID token from the code flow: the flow's nonce and the access token's ha
     // Another access token beside it fails its hash.
     var other = try oauth.TokenSet.init(testing.allocator, .{ .access_token = "other", .id_token = id.written() });
     defer other.deinit();
-    try testing.expectError(error.WrongAccessTokenHash, flow.verifyIdToken(void, &other, &server, "app", keys.keys, &.{.eddsa}, Io.Clock.real.now(io), &scratch));
+    try expect.failure(error.WrongAccessTokenHash, flow.verifyIdToken(void, &other, &server, "app", keys.keys, &.{.eddsa}, Io.Clock.real.now(io), &scratch));
 }
 
 test "enterprise-managed authorization: the user's ID token exchanged for an ID-JAG, redeemed for an access token" {
@@ -1294,11 +1295,11 @@ test "enterprise-managed authorization: the user's ID token exchanged for an ID-
     try testing.expectEqualStrings("ema-at", set.access_token);
     try testing.expectEqualStrings("files:read", set.scope.?);
     // The server gave a refresh token anyway; it is not kept.
-    try testing.expectEqual(@as(?[]const u8, null), set.refresh_token);
+    try expect.equal(@as(?[]const u8, null), set.refresh_token);
 
     // The wrong secret: the server's answer, as a value.
     const refused = try oauth.redeemIdJag(gpa, io, &http, &as.value, .{ .id = "mcp-client", .credentials = .{ .client_secret_basic = "wrong" } }, grant, request.resource, .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_client, refused.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_client, refused.refused.code);
     // An expired ID-JAG is not sent.
     const before = blk: {
         p.mutex.lockUncancelable(io);
@@ -1306,10 +1307,10 @@ test "enterprise-managed authorization: the user's ID token exchanged for an ID-
         break :blk p.token_requests;
     };
     grant.expires_at = 0;
-    try testing.expectError(error.GrantExpired, oauth.redeemIdJag(gpa, io, &http, &as.value, client, grant, request.resource, .{}));
+    try expect.failure(error.GrantExpired, oauth.redeemIdJag(gpa, io, &http, &as.value, client, grant, request.resource, .{}));
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
-    try testing.expectEqual(before, p.token_requests);
+    try expect.equal(before, p.token_requests);
 }
 
 test "an identity provider's refusal is its answer; an ID-JAG for another client is refused" {
@@ -1331,12 +1332,12 @@ test "an identity provider's refusal is its answer; an ID-JAG for another client
         .resource = "https://rs.example/mcp",
     };
     const refused = try oauth.requestIdJag(gpa, io, &http, &idp, .{ .id = "idp-app" }, request, .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_grant, refused.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_grant, refused.refused.code);
     request.subject_token = "id-token-other-client";
-    try testing.expectError(error.WrongClient, oauth.requestIdJag(gpa, io, &http, &idp, .{ .id = "idp-app" }, request, .{}));
+    try expect.failure(error.WrongClient, oauth.requestIdJag(gpa, io, &http, &idp, .{ .id = "idp-app" }, request, .{}));
     // Metadata of one provider and a request naming another.
     request.idp_issuer = "https://elsewhere.example";
-    try testing.expectError(error.InvalidRequest, oauth.requestIdJag(gpa, io, &http, &idp, .{ .id = "idp-app" }, request, .{}));
+    try expect.failure(error.InvalidRequest, oauth.requestIdJag(gpa, io, &http, &idp, .{ .id = "idp-app" }, request, .{}));
 }
 
 test "a workload's JWT as the grant, with no client; a refusal is the server's answer, not retried" {
@@ -1362,10 +1363,10 @@ test "a workload's JWT as the grant, with no client; a refusal is the server's a
         break :blk p.token_requests;
     };
     const rejected = try oauth.jwtBearer(gpa, io, &http, &as.value, null, workload.written(), "wif.rejected", .{});
-    try testing.expectEqual(oauth.errors.Code.invalid_scope, rejected.refused.code);
+    try expect.equal(oauth.errors.Code.invalid_scope, rejected.refused.code);
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
-    try testing.expectEqual(before + 1, p.token_requests);
+    try expect.equal(before + 1, p.token_requests);
 }
 
 /// An `Io` with no task to spare: no timeout of an exchange can be kept.
@@ -1390,5 +1391,5 @@ test "a fetch whose timeout the Io cannot keep is refused by name, never read as
     defer http.deinit(io);
     // Refused before any connection is tried: this side's, not the endpoint's.
     const timeout: Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } };
-    try testing.expectError(error.ConcurrencyUnavailable, oauth.fetch.get(gpa, io, &http, "http://127.0.0.1:9/keys", .fromRaw(4096), .{ .timeout = timeout }));
+    try expect.failure(error.ConcurrencyUnavailable, oauth.fetch.get(gpa, io, &http, "http://127.0.0.1:9/keys", .fromRaw(4096), .{ .timeout = timeout }));
 }

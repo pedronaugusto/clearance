@@ -122,6 +122,7 @@ pub fn readFrontChannel(query: []const u8, issuer: []const u8, session_required:
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "RP-Initiated Logout's URL carries the hint, the client and where to return" {
     var buffer: [512]u8 = undefined;
@@ -131,18 +132,18 @@ test "RP-Initiated Logout's URL carries the hint, the client and where to return
     w = .fixed(&buffer);
     try writeUrl(&w, "https://server.example.com/logout?tenant=a", .{ .client_id = "app" });
     try testing.expectEqualStrings("https://server.example.com/logout?tenant=a&client_id=app", w.buffered());
-    try testing.expectError(error.UnknownClient, writeUrl(&w, "https://server.example.com/logout", .{ .post_logout_redirect_uri = "https://client.example.org/bye" }));
-    try testing.expectError(error.NotHttps, writeUrl(&w, "http://server.example.com/logout", .{}));
+    try expect.failure(error.UnknownClient, writeUrl(&w, "https://server.example.com/logout", .{ .post_logout_redirect_uri = "https://client.example.org/bye" }));
+    try expect.failure(error.NotHttps, writeUrl(&w, "http://server.example.com/logout", .{}));
 }
 
 test "a back-channel request's logout_token is read once" {
     var scratch: [256]u8 = undefined;
     try testing.expectEqualStrings("eyJ.a.b", try readBackChannel("logout_token=eyJ.a.b", &scratch));
     try testing.expectEqualStrings("eyJ.a.b", try readBackChannel("x=1&logout%5Ftoken=eyJ%2Ea.b", &scratch));
-    try testing.expectError(error.Malformed, readBackChannel("logout_token=a&logout_token=b", &scratch));
-    try testing.expectError(error.Malformed, readBackChannel("token=a", &scratch));
-    try testing.expectError(error.Malformed, readBackChannel("logout_token=", &scratch));
-    try testing.expectError(error.TooLarge, readBackChannel("logout_token=abc", scratch[0..4]));
+    try expect.failure(error.Malformed, readBackChannel("logout_token=a&logout_token=b", &scratch));
+    try expect.failure(error.Malformed, readBackChannel("token=a", &scratch));
+    try expect.failure(error.Malformed, readBackChannel("logout_token=", &scratch));
+    try expect.failure(error.TooLarge, readBackChannel("logout_token=abc", scratch[0..4]));
 }
 
 test "a front-channel request's iss and sid come together, iss the provider's" {
@@ -151,9 +152,9 @@ test "a front-channel request's iss and sid come together, iss the provider's" {
     const f = try readFrontChannel("iss=https%3A%2F%2Fserver.example.com&sid=08a5019c", issuer, true, &scratch);
     try testing.expectEqualStrings("08a5019c", f.sid.?);
     const bare = try readFrontChannel("", issuer, false, &scratch);
-    try testing.expectEqual(@as(?[]const u8, null), bare.sid);
-    try testing.expectError(error.MissingSession, readFrontChannel("", issuer, true, &scratch));
-    try testing.expectError(error.MissingSession, readFrontChannel("sid=1", issuer, false, &scratch));
-    try testing.expectError(error.WrongIssuer, readFrontChannel("iss=https%3A%2F%2Fevil.example&sid=1", issuer, false, &scratch));
-    try testing.expectError(error.Malformed, readFrontChannel("iss=a&iss=b&sid=1", issuer, false, &scratch));
+    try expect.equal(@as(?[]const u8, null), bare.sid);
+    try expect.failure(error.MissingSession, readFrontChannel("", issuer, true, &scratch));
+    try expect.failure(error.MissingSession, readFrontChannel("sid=1", issuer, false, &scratch));
+    try expect.failure(error.WrongIssuer, readFrontChannel("iss=https%3A%2F%2Fevil.example&sid=1", issuer, false, &scratch));
+    try expect.failure(error.Malformed, readFrontChannel("iss=a&iss=b&sid=1", issuer, false, &scratch));
 }

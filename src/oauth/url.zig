@@ -3,6 +3,7 @@
 //! §4, RFC 9728 §3), and which resource a protected resource's metadata may
 //! speak for.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const wire = @import("uplink.wire");
 
 pub const Url = wire.url.Url;
@@ -175,12 +176,12 @@ test "endpoints are HTTPS, or HTTP to loopback" {
     _ = try endpoint("http://127.0.0.1:8080/cb");
     _ = try endpoint("http://localhost/cb");
     _ = try endpoint("http://[::1]:9/cb");
-    try std.testing.expectError(error.NotHttps, endpoint("http://as.example/token"));
-    try std.testing.expectError(error.NotHttps, endpoint("http://127.example/token"));
-    try std.testing.expectError(error.InvalidUrl, endpoint("https://as.example/token#x"));
-    try std.testing.expectError(error.InvalidUrl, endpoint("https://user:pw@as.example/"));
-    try std.testing.expectError(error.InvalidUrl, endpoint("ftp://as.example/"));
-    try std.testing.expectError(error.InvalidIssuer, issuer("https://as.example/?tenant=1"));
+    try expect.failure(error.NotHttps, endpoint("http://as.example/token"));
+    try expect.failure(error.NotHttps, endpoint("http://127.example/token"));
+    try expect.failure(error.InvalidUrl, endpoint("https://as.example/token#x"));
+    try expect.failure(error.InvalidUrl, endpoint("https://user:pw@as.example/"));
+    try expect.failure(error.InvalidUrl, endpoint("ftp://as.example/"));
+    try expect.failure(error.InvalidIssuer, issuer("https://as.example/?tenant=1"));
 }
 
 fn expectDiscovery(expected: []const u8, issuer_text: []const u8, where: Discovery) !void {
@@ -198,8 +199,8 @@ test "metadata locations insert the well-known name before an issuer's path, or 
     try expectDiscovery("https://as.example/.well-known/openid-configuration/tenant/1", "https://as.example/tenant/1", .openid_inserted);
     try expectDiscovery("https://as.example/tenant/1/.well-known/openid-configuration", "https://as.example/tenant/1/", .openid_appended);
     try expectDiscovery("http://localhost:9/.well-known/oauth-authorization-server", "http://localhost:9", .oauth);
-    try std.testing.expectEqual(@as(usize, 2), Discovery.order(try issuer("https://a.example/")).len);
-    try std.testing.expectEqual(@as(usize, 3), Discovery.order(try issuer("https://a.example/t")).len);
+    try expect.equal(@as(usize, 2), Discovery.order(try issuer("https://a.example/")).len);
+    try expect.equal(@as(usize, 3), Discovery.order(try issuer("https://a.example/t")).len);
 }
 
 test "resource metadata locations, inserted and at the root" {
@@ -228,12 +229,12 @@ test "a resource matches exactly, or as an ancestor at a segment boundary" {
 test "a client ID metadata document's URL" {
     _ = try clientIdDocument("https://app.example/oauth/client.json");
     _ = try clientIdDocument("https://app.example:8443/c");
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("http://app.example/c"));
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("https://app.example"));
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("https://app.example/"));
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("https://app.example/a/../c"));
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("https://app.example/a/%2E/c"));
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("https://app.example/c#f"));
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("https://app.example/c?q=1"));
-    try std.testing.expectError(error.InvalidClientId, clientIdDocument("https://u:p@app.example/c"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("http://app.example/c"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("https://app.example"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("https://app.example/"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("https://app.example/a/../c"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("https://app.example/a/%2E/c"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("https://app.example/c#f"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("https://app.example/c?q=1"));
+    try expect.failure(error.InvalidClientId, clientIdDocument("https://u:p@app.example/c"));
 }

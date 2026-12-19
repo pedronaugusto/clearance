@@ -331,6 +331,7 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const ctx: client_auth.Context = .{ .issuer = "https://as.example", .now = .zero };
 
 test "each grant's request" {
@@ -355,7 +356,7 @@ test "each grant's request" {
     var bearer = try request(testing.allocator, testing.io, null, .{ .jwt_bearer = .{ .assertion = "eyJ.w.s" } }, .{}, ctx);
     defer bearer.deinit();
     try testing.expectEqualStrings("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=eyJ.w.s", bearer.body.expose());
-    try testing.expectEqual(@as(?aegis.SecretBytes, null), bearer.authorization);
+    try expect.equal(@as(?aegis.SecretBytes, null), bearer.authorization);
 }
 
 test "a token response is read into a set: expiry from now, Bearer in any case, scope and refresh token carried" {
@@ -363,7 +364,7 @@ test "a token response is read into a set: expiry from now, Bearer in any case, 
     defer response.tokens.deinit();
     const set = &response.tokens;
     try testing.expectEqualStrings("2YotnFZFEjr1zCsicMWpAA", set.access_token);
-    try testing.expectEqual(@as(?i64, 3610), set.expires_at);
+    try expect.equal(@as(?i64, 3610), set.expires_at);
     try testing.expectEqualStrings("tGzv3JOkF0XG5Qx2TlKWIA", set.refresh_token.?);
     try testing.expectEqualStrings("a b", set.scope.?);
     try testing.expect(!set.expiresWithin(.{ .nanoseconds = 3000 * std.time.ns_per_s }, .literal("60s")));
@@ -374,24 +375,24 @@ test "a token response is read into a set: expiry from now, Bearer in any case, 
     try testing.expectEqualStrings("new", refreshed.tokens.access_token);
     try testing.expectEqualStrings("old", refreshed.tokens.refresh_token.?);
     try testing.expectEqualStrings("a", refreshed.tokens.scope.?);
-    try testing.expectEqual(@as(?i64, null), refreshed.tokens.expires_at);
+    try expect.equal(@as(?i64, null), refreshed.tokens.expires_at);
 }
 
 test "a token response that is not one is refused" {
     const now: ReadOptions = .{ .now = .zero };
-    try testing.expectError(error.UnsupportedTokenType, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"DPoP\"}", now));
+    try expect.failure(error.UnsupportedTokenType, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"DPoP\"}", now));
     var bound = try readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"dpop\"}", .{ .now = now.now, .dpop = true });
     defer bound.tokens.deinit();
-    try testing.expectEqual(TokenType.dpop, bound.tokens.token_type);
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\"}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"\",\"token_type\":\"Bearer\"}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"expires_in\":\"3600\"}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"expires_in\":-1}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"access_token\":\"b\",\"token_type\":\"Bearer\"}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "[]", now));
-    try testing.expectError(error.UnexpectedStatus, readResponse(testing.allocator, 500, "<html>", now));
+    try expect.equal(TokenType.dpop, bound.tokens.token_type);
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\"}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"\",\"token_type\":\"Bearer\"}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"expires_in\":\"3600\"}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"expires_in\":-1}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"access_token\":\"b\",\"token_type\":\"Bearer\"}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "[]", now));
+    try expect.failure(error.UnexpectedStatus, readResponse(testing.allocator, 500, "<html>", now));
     const refused = try readResponse(testing.allocator, 400, "{\"error\":\"invalid_grant\"}", now);
-    try testing.expectEqual(errors.Code.invalid_grant, refused.refused.code);
+    try expect.equal(errors.Code.invalid_grant, refused.refused.code);
 }
 
 test "a set is written for a store and read back" {
@@ -403,9 +404,9 @@ test "a set is written for a store and read back" {
     var back = try TokenSet.read(testing.allocator, out.written());
     defer back.deinit();
     try testing.expectEqualStrings("a\"b", back.access_token);
-    try testing.expectEqual(@as(?i64, 5), back.expires_at);
+    try expect.equal(@as(?i64, 5), back.expires_at);
     try testing.expectEqualStrings("s", back.scope.?);
-    try testing.expectEqual(@as(?[]const u8, null), back.refresh_token);
+    try expect.equal(@as(?[]const u8, null), back.refresh_token);
 }
 
 test "a response is parsed on the stack when small and in wiped heap memory when not; escapes are read either way" {
@@ -422,9 +423,9 @@ test "a response is parsed on the stack when small and in wiped heap memory when
     try body.writer.writeAll("\",\"token_type\":\"bearer\"}");
     var large = (try readResponse(testing.allocator, 200, body.written(), .{ .now = now })).tokens;
     defer large.deinit();
-    try testing.expectEqual(4098, large.access_token.len);
+    try expect.equal(4098, large.access_token.len);
     try testing.expectEqualStrings("xyzz", large.access_token[0..4]);
 
     var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
-    try testing.expectError(error.OutOfMemory, readResponse(failing.allocator(), 200, body.written(), .{ .now = now }));
+    try expect.failure(error.OutOfMemory, readResponse(failing.allocator(), 200, body.written(), .{ .now = now }));
 }

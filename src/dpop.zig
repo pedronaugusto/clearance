@@ -305,6 +305,7 @@ fn normalize(uri: []const u8, out: []u8) ?[]const u8 {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// RFC 8037 A.1's Ed25519 key.
 const test_private_jwk = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}";
@@ -328,19 +329,19 @@ test "a proof is written with its key in the header and verified for its request
     var verified: Verified = undefined;
     const expected: Expected = .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://server.example.com/token" };
     try verifyProof(testing.io, text, expected, test_now, &scratch, &verified);
-    try testing.expectEqualSlices(u8, &key.thumbprint(), &verified.thumbprint);
-    try testing.expectEqual(@as(usize, 22), verified.jti.len);
+    try expect.equalSlices(u8, &key.thumbprint(), &verified.thumbprint);
+    try expect.equal(@as(usize, 22), verified.jti.len);
     // The header holds the public half alone.
     const header = try base64url.decodeAlloc(gpa, text[0..std.mem.findScalar(u8, text, '.').?]);
     defer gpa.free(header);
     try testing.expectEqualStrings("{\"alg\":\"EdDSA\",\"typ\":\"dpop+jwt\",\"jwk\":{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}}", header);
 
     // Another request, another URL, an old proof, an algorithm not allowed.
-    try testing.expectError(error.WrongRequest, verifyProof(testing.io, text, .{ .algorithms = &.{.eddsa}, .htm = "GET", .htu = "https://server.example.com/token" }, test_now, &scratch, &verified));
-    try testing.expectError(error.WrongRequest, verifyProof(testing.io, text, .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://server.example.com/other" }, test_now, &scratch, &verified));
-    try testing.expectError(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds + 61 * std.time.ns_per_s }, &scratch, &verified));
-    try testing.expectError(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds - std.time.ns_per_s }, &scratch, &verified));
-    try testing.expectError(error.AlgorithmNotAllowed, verifyProof(testing.io, text, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = "https://server.example.com/token" }, test_now, &scratch, &verified));
+    try expect.failure(error.WrongRequest, verifyProof(testing.io, text, .{ .algorithms = &.{.eddsa}, .htm = "GET", .htu = "https://server.example.com/token" }, test_now, &scratch, &verified));
+    try expect.failure(error.WrongRequest, verifyProof(testing.io, text, .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://server.example.com/other" }, test_now, &scratch, &verified));
+    try expect.failure(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds + 61 * std.time.ns_per_s }, &scratch, &verified));
+    try expect.failure(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds - std.time.ns_per_s }, &scratch, &verified));
+    try expect.failure(error.AlgorithmNotAllowed, verifyProof(testing.io, text, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = "https://server.example.com/token" }, test_now, &scratch, &verified));
 }
 
 test "the access token's hash and the server's nonce are held to; a replayed proof is refused" {
@@ -356,17 +357,17 @@ test "the access token's hash and the server's nonce are held to; a replayed pro
     defer replay.deinit();
     var expected: Expected = .{ .algorithms = &.{ .es256, .eddsa }, .htm = "GET", .htu = "HTTPS://RS.example:443/mcp", .access_token = "Kz~8mXK1EalYznwH-LC-1fBAo.4Ljp~zsPE_NeO.gxU", .nonce = "eyJ7S_zG.eyJH0-Z.HX4w-7v", .replay = &replay.replay };
     try verifyProof(testing.io, text, expected, test_now, &scratch, &verified);
-    try testing.expectError(error.Replayed, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
+    try expect.failure(error.Replayed, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
     expected.replay = null;
     expected.access_token = "another";
-    try testing.expectError(error.WrongAccessToken, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
+    try expect.failure(error.WrongAccessToken, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
     expected.access_token = "Kz~8mXK1EalYznwH-LC-1fBAo.4Ljp~zsPE_NeO.gxU";
     expected.nonce = "fresher";
-    try testing.expectError(error.UseNonce, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
+    try expect.failure(error.UseNonce, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
     var diagnostics: jws.Diagnostics = .{};
     expected.diagnostics = &diagnostics;
-    try testing.expectError(error.UseNonce, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
-    try testing.expectEqual(jws.Check.nonce, diagnostics.check);
+    try expect.failure(error.UseNonce, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
+    try expect.equal(jws.Check.nonce, diagnostics.check);
 }
 
 test "a proof whose header key is missing, secret, private or not its signer is refused" {
@@ -383,23 +384,23 @@ test "a proof whose header key is missing, secret, private or not its signer is 
 
     // No jwk.
     try jwt.sign(gpa, testing.io, &out.writer, .{ .typ = media_type }, claims, signer);
-    try testing.expectError(error.InvalidKey, verifyProof(testing.io, out.written(), expected, test_now, &scratch, &verified));
+    try expect.failure(error.InvalidKey, verifyProof(testing.io, out.written(), expected, test_now, &scratch, &verified));
     // Another key in the header than the one that signed.
     out.clearRetainingCapacity();
     const pair = try std.crypto.sign.Ed25519.KeyPair.generateDeterministic(@splat(7));
     const other_x = pair.public_key.toBytes();
     const other: PublicKey = .{ .material = .{ .okp = .{ .x = &other_x } } };
     try jwt.sign(gpa, testing.io, &out.writer, .{ .typ = media_type, .jwk = &other }, claims, signer);
-    try testing.expectError(error.InvalidSignature, verifyProof(testing.io, out.written(), expected, test_now, &scratch, &verified));
+    try expect.failure(error.InvalidSignature, verifyProof(testing.io, out.written(), expected, test_now, &scratch, &verified));
     // Not typed as a proof.
     out.clearRetainingCapacity();
     try jwt.sign(gpa, testing.io, &out.writer, .{ .jwk = &private.public }, claims, signer);
-    try testing.expectError(error.WrongType, verifyProof(testing.io, out.written(), expected, test_now, &scratch, &verified));
+    try expect.failure(error.WrongType, verifyProof(testing.io, out.written(), expected, test_now, &scratch, &verified));
     // A secret key cannot be written into a header.
     const secret: [32]u8 = @splat(1);
     const hmac = PublicKey.hmac(&secret);
     out.clearRetainingCapacity();
-    try testing.expectError(error.InvalidKey, jwt.sign(gpa, testing.io, &out.writer, .{ .typ = media_type, .jwk = &hmac }, claims, signer));
+    try expect.failure(error.InvalidKey, jwt.sign(gpa, testing.io, &out.writer, .{ .typ = media_type, .jwk = &hmac }, claims, signer));
 }
 
 test "htu compares as RFC 9449 §4.3 asks" {

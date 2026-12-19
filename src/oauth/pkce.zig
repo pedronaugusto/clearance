@@ -2,6 +2,7 @@
 //! and the random values an authorization request carries: `state` and
 //! `nonce`.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 const base64url = @import("clearance").base64url;
 
@@ -65,7 +66,7 @@ test "a generated verifier is 43 unreserved characters and its challenge follows
     var p = Pkce.generate(std.testing.io);
     defer p.deinit();
     for (p.verifier.expose()) |c| try std.testing.expect(std.ascii.isAlphanumeric(c) or c == '-' or c == '_');
-    try std.testing.expectEqualSlices(u8, &challengeOf(p.verifier.expose()), &p.challenge);
+    try expect.equalSlices(u8, &challengeOf(p.verifier.expose()), &p.challenge);
     var q = Pkce.generate(std.testing.io);
     defer q.deinit();
     try std.testing.expect(!same(p.verifier.expose(), q.verifier.expose()));

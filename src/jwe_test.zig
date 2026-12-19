@@ -4,6 +4,7 @@
 //! it is written in, the reproducible ones encrypted byte for byte, and the
 //! refusals the safe subset makes.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const testdata = @import("testdata");
 const jwe = @import("jwe.zig");
 const jwk = @import("jwk.zig");
@@ -145,7 +146,7 @@ fn reproduces(comptime name: []const u8, generated: []const []const u8, recipien
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try jwe.encryptScripted(gpa, &drawn, &out.writer, header, v.text(&.{ "input", "plaintext" }), &.{recipient}, .compact, .{});
-    try std.testing.expectEqual(@as(usize, 0), drawn.len);
+    try expect.equal(@as(usize, 0), drawn.len);
     try std.testing.expectEqualStrings(v.text(&.{ "output", "compact" }), out.written());
 }
 
@@ -201,8 +202,8 @@ test "JWE: RFC 7520 §5.3: PBES2-HS512+A256KW decrypts with the password, and en
     defer gpa.free(scratch);
     var diagnostics: jwe.Diagnostics = .{};
     bounded.diagnostics = &diagnostics;
-    try std.testing.expectError(error.InvalidHeader, jwe.decrypt(io, token, &.{key}, bounded, scratch));
-    try std.testing.expectEqual(jwe.Check.pbes2, diagnostics.check);
+    try expect.failure(error.InvalidHeader, jwe.decrypt(io, token, &.{key}, bounded, scratch));
+    try expect.equal(jwe.Check.pbes2, diagnostics.check);
 }
 
 test "JWE: RFC 7520 §5.13: each held key decrypts its recipient of three; the RSA1_5 recipient is never one" {
@@ -217,12 +218,12 @@ test "JWE: RFC 7520 §5.13: each held key decrypts its recipient of three; the R
     defer rsa.deinit();
     const scratch = try gpa.alloc(u8, jwe.scratchLength(token.len));
     defer gpa.free(scratch);
-    try std.testing.expectError(error.NoKey, jwe.decrypt(io, token, &.{rsa.key}, options, scratch));
+    try expect.failure(error.NoKey, jwe.decrypt(io, token, &.{rsa.key}, options, scratch));
     for (keys[1..], 1..) |key_value, index| {
         var held = try hold(try stringify(arena, key_value));
         defer held.deinit();
         const d = try jwe.decrypt(io, token, &.{held.key}, options, scratch);
-        try std.testing.expectEqual(index, d.index);
+        try expect.equal(index, d.index);
         try std.testing.expectEqualStrings(v.text(&.{ "input", "plaintext" }), d.plaintext);
         try std.testing.expectEqualStrings("text/plain", d.header.cty.?);
     }
@@ -238,12 +239,12 @@ test "JWE: RFC 7520 §5.1 (RSA1_5) and §5.9 (compressed) are refused" {
     for (try v1.tokens()) |token| {
         const scratch = try gpa.alloc(u8, jwe.scratchLength(token.len));
         defer gpa.free(scratch);
-        try std.testing.expectError(error.AlgorithmNotAllowed, jwe.decrypt(io, token, &.{held1.key}, options, scratch));
+        try expect.failure(error.AlgorithmNotAllowed, jwe.decrypt(io, token, &.{held1.key}, options, scratch));
     }
     // The same key naming RSA1_5 as its `alg` is not read as a decryption key.
     var named = v1.get(&.{ "input", "key" }).?;
     try named.object.put(v1.arena.allocator(), "alg", .{ .string = "RSA1_5" });
-    try std.testing.expectError(error.InvalidAlgorithm, jwk.PrivateKey.parse(gpa, try stringify(v1.arena.allocator(), named), .{ .purpose = .encryption }));
+    try expect.failure(error.InvalidAlgorithm, jwk.PrivateKey.parse(gpa, try stringify(v1.arena.allocator(), named), .{ .purpose = .encryption }));
     var v9 = try Vector.load("5_9.compressed_content.json");
     defer v9.deinit();
     var held = try hold(try stringify(v9.arena.allocator(), v9.get(&.{ "input", "key" }).?));
@@ -251,7 +252,7 @@ test "JWE: RFC 7520 §5.1 (RSA1_5) and §5.9 (compressed) are refused" {
     for (try v9.tokens()) |token| {
         const scratch = try gpa.alloc(u8, jwe.scratchLength(token.len));
         defer gpa.free(scratch);
-        try std.testing.expectError(error.Compressed, jwe.decrypt(io, token, &.{held.key}, options, scratch));
+        try expect.failure(error.Compressed, jwe.decrypt(io, token, &.{held.key}, options, scratch));
     }
 }
 
@@ -290,7 +291,7 @@ test "JWE: recipients selects the general syntax, whose top-level encrypted_key 
         defer gpa.free(scratch);
         for ([_]jwe.DecryptionKey{ rsa.key, ec.key }, 0..) |key, index| {
             const d = try jwe.decrypt(io, token, &.{key}, options, scratch);
-            try std.testing.expectEqual(index, d.index);
+            try expect.equal(index, d.index);
             try std.testing.expectEqualStrings(plaintext, d.plaintext);
         }
     }
@@ -301,7 +302,7 @@ test "JWE: recipients selects the general syntax, whose top-level encrypted_key 
     const token = try stringify(a, .{ .object = flat });
     const scratch = try gpa.alloc(u8, jwe.scratchLength(token.len));
     defer gpa.free(scratch);
-    try std.testing.expectError(error.Malformed, jwe.decrypt(io, token, &.{rsa.key}, options, scratch));
+    try expect.failure(error.Malformed, jwe.decrypt(io, token, &.{rsa.key}, options, scratch));
 }
 
 test "JWE: allowlists, keys and tampering: what a recipient refuses" {
@@ -315,13 +316,13 @@ test "JWE: allowlists, keys and tampering: what a recipient refuses" {
     const scratch = try gpa.alloc(u8, jwe.scratchLength(token.len) + 64);
     defer gpa.free(scratch);
     // Not on the allowlists.
-    try std.testing.expectError(error.AlgorithmNotAllowed, jwe.decrypt(io, token, &.{held}, .{ .key_algorithms = &.{.a256kw}, .encryptions = all_encryptions }, scratch));
-    try std.testing.expectError(error.AlgorithmNotAllowed, jwe.decrypt(io, token, &.{held}, .{ .key_algorithms = all_algorithms, .encryptions = &.{.a256gcm} }, scratch));
+    try expect.failure(error.AlgorithmNotAllowed, jwe.decrypt(io, token, &.{held}, .{ .key_algorithms = &.{.a256kw}, .encryptions = all_encryptions }, scratch));
+    try expect.failure(error.AlgorithmNotAllowed, jwe.decrypt(io, token, &.{held}, .{ .key_algorithms = all_algorithms, .encryptions = &.{.a256gcm} }, scratch));
     // Another kid, or no key.
     var renamed = held;
     renamed.kid = "other";
-    try std.testing.expectError(error.NoKey, jwe.decrypt(io, token, &.{renamed}, options, scratch));
-    try std.testing.expectError(error.NoKey, jwe.decrypt(io, token, &.{}, options, scratch));
+    try expect.failure(error.NoKey, jwe.decrypt(io, token, &.{renamed}, options, scratch));
+    try expect.failure(error.NoKey, jwe.decrypt(io, token, &.{}, options, scratch));
     // The right kid on the wrong secret: the unwrap fails, a random key goes
     // on, and the content refuses as any forgery.
     const wrong_secret: [16]u8 = @splat(0x11);
@@ -330,8 +331,8 @@ test "JWE: allowlists, keys and tampering: what a recipient refuses" {
     var diagnostics: jwe.Diagnostics = .{};
     var traced = options;
     traced.diagnostics = &diagnostics;
-    try std.testing.expectError(error.DecryptionFailed, jwe.decrypt(io, token, &.{wrong}, traced, scratch));
-    try std.testing.expectEqual(jwe.Check.decryption, diagnostics.check);
+    try expect.failure(error.DecryptionFailed, jwe.decrypt(io, token, &.{wrong}, traced, scratch));
+    try expect.equal(jwe.Check.decryption, diagnostics.check);
     // Every byte of every part changed, one at a time, fails.
     const copy = try gpa.dupe(u8, token);
     defer gpa.free(copy);
@@ -347,8 +348,8 @@ test "JWE: allowlists, keys and tampering: what a recipient refuses" {
             if (!same) return error.TestUnexpectedResult;
         } else |_| {}
     }
-    try std.testing.expectError(error.Malformed, jwe.decrypt(io, "a.b.c.d", &.{held}, options, scratch));
-    try std.testing.expectError(error.ScratchTooSmall, jwe.decrypt(io, token, &.{held}, options, scratch[0..10]));
+    try expect.failure(error.Malformed, jwe.decrypt(io, "a.b.c.d", &.{held}, options, scratch));
+    try expect.failure(error.ScratchTooSmall, jwe.decrypt(io, token, &.{held}, options, scratch[0..10]));
 }
 
 const WycheproofCase = struct {
@@ -396,7 +397,7 @@ test "JWE: Wycheproof json_web_encryption: valid tokens decrypt, invalid ones ar
             // A192GCM and A192CBC-HS384 under a key clearance holds: refused
             // as no algorithm it has.
             if (std.mem.startsWith(u8, t.enc, "A192")) {
-                try std.testing.expectError(error.AlgorithmNotAllowed, made);
+                try expect.failure(error.AlgorithmNotAllowed, made);
                 ran -= 1;
                 not_offered += 1;
                 continue;
@@ -404,7 +405,7 @@ test "JWE: Wycheproof json_web_encryption: valid tokens decrypt, invalid ones ar
             // Compressed content (RFC 7520 §5.9, its Figure 170): refused by
             // design, as `zip` always is.
             if (t.flagged("CompressedPlaintext")) {
-                try std.testing.expectError(error.Compressed, made);
+                try expect.failure(error.Compressed, made);
                 ran -= 1;
                 not_offered += 1;
                 continue;
@@ -426,14 +427,14 @@ test "JWE: Wycheproof json_web_encryption: valid tokens decrypt, invalid ones ar
                 };
                 const pt = try arena.alloc(u8, t.pt.len / 2);
                 _ = try std.fmt.hexToBytes(pt, t.pt);
-                try std.testing.expectEqualSlices(u8, pt, d.plaintext);
+                try expect.equalSlices(u8, pt, d.plaintext);
             } else if (made) |_| {
                 std.debug.print("json_web_encryption tcId {d} ({s}) decrypted\n", .{ t.tcId, t.comment });
                 return error.TestUnexpectedResult;
             } else |_| {}
         }
     }
-    try std.testing.expectEqual(@as(usize, file.numberOfTests), ran + not_offered);
+    try expect.equal(@as(usize, file.numberOfTests), ran + not_offered);
     try std.testing.expect(ran > 60);
 }
 
@@ -465,7 +466,7 @@ test "JWE: encrypt to each kind of recipient, and to three at once, decrypts bac
         const keys = [_]jwe.DecryptionKey{ rsa.key, gcm.key, .{ .material = .{ .password = "correct horse" } } };
         for (keys, 0..) |key, index| {
             const d = try jwe.decrypt(io, token, &.{key}, options, scratch);
-            try std.testing.expectEqual(index, d.index);
+            try expect.equal(index, d.index);
             try std.testing.expectEqualStrings(message, d.plaintext);
             try std.testing.expectEqualStrings("JWT", d.header.typ.?);
         }
@@ -481,11 +482,11 @@ test "JWE: encrypt to each kind of recipient, and to three at once, decrypts bac
     }
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    try std.testing.expectError(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &recipients, .compact, .{}));
-    try std.testing.expectError(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &.{}, .general, .{}));
-    try std.testing.expectError(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, recipients[0..1], .compact, .{ .aad = "x" }));
-    try std.testing.expectError(error.InvalidKey, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &.{.{ .alg = .a128kw, .key = .{ .key = gcm.set.?.keys[0] } }}, .compact, .{}));
-    try std.testing.expectError(error.InvalidKey, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &.{.{ .alg = .rsa_oaep, .key = .{ .password = .{ .password = "p" } } }}, .compact, .{}));
+    try expect.failure(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &recipients, .compact, .{}));
+    try expect.failure(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &.{}, .general, .{}));
+    try expect.failure(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, recipients[0..1], .compact, .{ .aad = "x" }));
+    try expect.failure(error.InvalidKey, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &.{.{ .alg = .a128kw, .key = .{ .key = gcm.set.?.keys[0] } }}, .compact, .{}));
+    try expect.failure(error.InvalidKey, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &.{.{ .alg = .rsa_oaep, .key = .{ .password = .{ .password = "p" } } }}, .compact, .{}));
 }
 
 /// RFC 7748 §6.1's second key pair (Bob's), as an X25519 JWK.
@@ -529,7 +530,7 @@ test "JWE: ECDH-ES encryption on P-256, P-384 and X25519, direct and with key wr
                     // Direct agreement carries no encrypted key; key wrap does.
                     var parts = std.mem.splitScalar(u8, token, '.');
                     _ = parts.next();
-                    try std.testing.expectEqual(alg == .ecdh_es, parts.next().?.len == 0);
+                    try expect.equal(alg == .ecdh_es, parts.next().?.len == 0);
                     epk.* = (try protectedHeader(arena, token)).object.get("epk").?;
                 }
                 const a = try stringify(arena, epks[0]);
@@ -552,7 +553,7 @@ test "JWE: RFC 7520 §5.4 encrypted with its ephemeral key wraps its content key
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try jwe.encryptScripted(gpa, &drawn, &out.writer, .{ .enc = .a128gcm }, v.text(&.{ "input", "plaintext" }), &.{.{ .alg = .ecdh_es_a128kw, .key = .{ .key = recipient.private.?.public } }}, .compact, .{});
-    try std.testing.expectEqual(@as(usize, 0), drawn.len);
+    try expect.equal(@as(usize, 0), drawn.len);
     const token = out.written();
     var parts = std.mem.splitScalar(u8, token, '.');
     _ = parts.next();

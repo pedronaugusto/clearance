@@ -208,6 +208,7 @@ fn parse(comptime T: type, gpa: std.mem.Allocator, body: []const u8, options: Op
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "RFC 8414 §3.2's example is read, its issuer checked byte for byte" {
     const body =
@@ -227,16 +228,16 @@ test "RFC 8414 §3.2's example is read, its issuer checked byte for byte" {
     try testing.expect(m.value.supportsGrant("authorization_code"));
     try testing.expect(!m.value.supportsGrant("client_credentials"));
     try testing.expect(m.value.authorization_response_iss_parameter_supported);
-    try testing.expectError(error.IssuerMismatch, readAuthorizationServer(testing.allocator, body, "https://server.example.com/", .{}));
-    try testing.expectError(error.IssuerMismatch, readAuthorizationServer(testing.allocator, body, "https://evil.example.com", .{}));
+    try expect.failure(error.IssuerMismatch, readAuthorizationServer(testing.allocator, body, "https://server.example.com/", .{}));
+    try expect.failure(error.IssuerMismatch, readAuthorizationServer(testing.allocator, body, "https://evil.example.com", .{}));
 }
 
 test "authorization server metadata with an insecure endpoint, a duplicate or a bad type is refused" {
-    try testing.expectError(error.InvalidEndpoint, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"token_endpoint\":\"http://a.example/token\"}", "https://a.example", .{}));
-    try testing.expectError(error.InvalidEndpoint, readAuthorizationServer(testing.allocator, "{\"issuer\":\"http://a.example\"}", "http://a.example", .{}));
-    try testing.expectError(error.InvalidDocument, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"issuer\":\"https://b.example\"}", "https://a.example", .{}));
-    try testing.expectError(error.InvalidDocument, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"scopes_supported\":\"a b\"}", "https://a.example", .{}));
-    try testing.expectError(error.TooLarge, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\"}", "https://a.example", .{ .max_bytes = .literal("8B") }));
+    try expect.failure(error.InvalidEndpoint, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"token_endpoint\":\"http://a.example/token\"}", "https://a.example", .{}));
+    try expect.failure(error.InvalidEndpoint, readAuthorizationServer(testing.allocator, "{\"issuer\":\"http://a.example\"}", "http://a.example", .{}));
+    try expect.failure(error.InvalidDocument, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"issuer\":\"https://b.example\"}", "https://a.example", .{}));
+    try expect.failure(error.InvalidDocument, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"scopes_supported\":\"a b\"}", "https://a.example", .{}));
+    try expect.failure(error.TooLarge, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\"}", "https://a.example", .{ .max_bytes = .literal("8B") }));
     var local = try readAuthorizationServer(testing.allocator, "{\"issuer\":\"http://localhost:9\"}", "http://localhost:9", .{});
     defer local.deinit();
     try testing.expect(!local.value.supportsPkce());
@@ -247,11 +248,11 @@ test "protected resource metadata: the resource matched, the servers issuers, an
     var m = try readProtectedResource(testing.allocator, body, "https://rs.example/mcp", .exact, .{});
     defer m.deinit();
     try testing.expectEqualStrings("https://as.example", m.value.authorization_servers.?[0]);
-    try testing.expectError(error.ResourceMismatch, readProtectedResource(testing.allocator, body, "https://rs.example/other", .exact, .{}));
+    try expect.failure(error.ResourceMismatch, readProtectedResource(testing.allocator, body, "https://rs.example/other", .exact, .{}));
     var parent = try readProtectedResource(testing.allocator, "{\"resource\":\"https://rs.example\"}", "https://rs.example/mcp", .ancestor, .{});
     parent.deinit();
-    try testing.expectError(error.ResourceMismatch, readProtectedResource(testing.allocator, "{\"resource\":\"https://evil.example/mcp\"}", "https://rs.example/mcp", .ancestor, .{}));
-    try testing.expectError(error.InvalidEndpoint, readProtectedResource(testing.allocator, "{\"resource\":\"https://rs.example/mcp\",\"authorization_servers\":[\"https://as.example/?q\"]}", "https://rs.example/mcp", .exact, .{}));
+    try expect.failure(error.ResourceMismatch, readProtectedResource(testing.allocator, "{\"resource\":\"https://evil.example/mcp\"}", "https://rs.example/mcp", .ancestor, .{}));
+    try expect.failure(error.InvalidEndpoint, readProtectedResource(testing.allocator, "{\"resource\":\"https://rs.example/mcp\",\"authorization_servers\":[\"https://as.example/?q\"]}", "https://rs.example/mcp", .exact, .{}));
 
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -278,5 +279,5 @@ test "RFC 8705 §5: a client over mutual TLS takes the aliases; one absent, or a
     try testing.expectEqualStrings("https://mtls.example.com/introspect", v.endpoint(.introspection, true).?);
     try testing.expect(v.endpoint(.userinfo, true) == null);
     try testing.expect(v.endpoint(.pushed_authorization_request, false) == null);
-    try testing.expectError(error.InvalidEndpoint, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"mtls_endpoint_aliases\":{\"token_endpoint\":\"http://a.example/token\"}}", "https://a.example", .{}));
+    try expect.failure(error.InvalidEndpoint, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"mtls_endpoint_aliases\":{\"token_endpoint\":\"http://a.example/token\"}}", "https://a.example", .{}));
 }

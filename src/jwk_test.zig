@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const testdata = @import("testdata");
 const jwk = @import("jwk.zig");
 const base64url = @import("base64url.zig");
@@ -17,7 +18,7 @@ fn thumbprintText(key: @import("Key.zig")) ![]u8 {
 test "RFC 7638 3.1 and RFC 8037 A.3: thumbprints of an RSA and an Ed25519 key" {
     var set = try jwk.KeySet.parse(gpa, "{\"kty\":\"RSA\",\"n\":\"" ++ rfc7638_n ++ "\",\"e\":\"AQAB\",\"alg\":\"RS256\",\"kid\":\"2011-04-29\"}", .{});
     defer set.deinit();
-    try std.testing.expectEqual(@as(usize, 1), set.keys.len);
+    try expect.equal(@as(usize, 1), set.keys.len);
     const rsa = try thumbprintText(set.keys[0]);
     defer gpa.free(rsa);
     try std.testing.expectEqualStrings("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs", rsa);
@@ -35,20 +36,20 @@ test "RFC 7638 3.1 and RFC 8037 A.3: thumbprints of an RSA and an Ed25519 key" {
 test "RFC 7520 3.3: the cookbook's RSA public key is read with its kid and use" {
     var set = try jwk.KeySet.parse(gpa, testdata.file("vectors/rfc7520/3_3.rsa_public_key.json"), .{});
     defer set.deinit();
-    try std.testing.expectEqual(@as(usize, 1), set.keys.len);
+    try expect.equal(@as(usize, 1), set.keys.len);
     try std.testing.expectEqualStrings("bilbo.baggins@hobbiton.example", set.keys[0].kid.?);
-    try std.testing.expectEqual(.sig, set.keys[0].use);
+    try expect.equal(.sig, set.keys[0].use);
 }
 
 test "RFC 7520 3.1: a P-521 key is read, its 66-byte coordinates one SEC 1 point" {
     var set = try jwk.KeySet.parse(gpa, testdata.file("vectors/rfc7520/3_1.ec_public_key.json"), .{});
     defer set.deinit();
-    try std.testing.expectEqual(@as(usize, 1), set.keys.len);
-    try std.testing.expectEqual(@as(u16, 0), set.skipped.get(.unsupported));
+    try expect.equal(@as(usize, 1), set.keys.len);
+    try expect.equal(@as(u16, 0), set.skipped.get(.unsupported));
     const ec = set.keys[0].material.ec;
-    try std.testing.expectEqual(.p521, ec.curve);
-    try std.testing.expectEqual(@as(usize, 1 + 2 * 66), ec.point.len);
-    try std.testing.expectEqual(@as(u8, 0x04), ec.point[0]);
+    try expect.equal(.p521, ec.curve);
+    try expect.equal(@as(usize, 1 + 2 * 66), ec.point.len);
+    try expect.equal(@as(u8, 0x04), ec.point[0]);
 }
 
 test "a set keeps the keys it can use and counts the rest by reason" {
@@ -65,16 +66,16 @@ test "a set keeps the keys it can use and counts the rest by reason" {
     ;
     var set = try jwk.KeySet.parse(gpa, doc, .{});
     defer set.deinit();
-    try std.testing.expectEqual(@as(usize, 1), set.keys.len);
+    try expect.equal(@as(usize, 1), set.keys.len);
     try std.testing.expectEqualStrings("ed", set.keys[0].kid.?);
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.unsupported));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.secret));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.invalid));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.not_for_signatures));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.private));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.algorithm));
-    try std.testing.expectError(error.InvalidDocument, jwk.KeySet.parse(gpa, "[1,2]", .{}));
-    try std.testing.expectError(error.TooLarge, jwk.KeySet.parse(gpa, doc, .{ .max_bytes = .literal("100B") }));
+    try expect.equal(@as(u16, 1), set.skipped.get(.unsupported));
+    try expect.equal(@as(u16, 1), set.skipped.get(.secret));
+    try expect.equal(@as(u16, 1), set.skipped.get(.invalid));
+    try expect.equal(@as(u16, 1), set.skipped.get(.not_for_signatures));
+    try expect.equal(@as(u16, 1), set.skipped.get(.private));
+    try expect.equal(@as(u16, 1), set.skipped.get(.algorithm));
+    try expect.failure(error.InvalidDocument, jwk.KeySet.parse(gpa, "[1,2]", .{}));
+    try expect.failure(error.TooLarge, jwk.KeySet.parse(gpa, doc, .{ .max_bytes = .literal("100B") }));
 }
 
 test "a key set's reading fails for memory as memory, never by leaving keys out" {
@@ -114,24 +115,24 @@ test "RFC 9964: an AKP key is kept only with its ML-DSA alg and a public key of 
     ;
     var set = try jwk.KeySet.parse(gpa, doc, .{});
     defer set.deinit();
-    try std.testing.expectEqual(@as(usize, 1), set.keys.len);
+    try expect.equal(@as(usize, 1), set.keys.len);
     try std.testing.expectEqualStrings("kept", set.keys[0].kid.?);
-    try std.testing.expectEqual(@as(usize, 1312), set.keys[0].material.akp.public.len);
+    try expect.equal(@as(usize, 1312), set.keys[0].material.akp.public.len);
     try std.testing.expect(set.keys[0].fits(.ml_dsa_44));
     try std.testing.expect(!set.keys[0].fits(.ml_dsa_65));
     try std.testing.expect(!set.keys[0].fits(.eddsa));
     // No alg, and a 44's key under 65: invalid; another AKP algorithm: unsupported; a
     // signature algorithm of another kind: algorithm; the seed beside it: private.
-    try std.testing.expectEqual(@as(u16, 2), set.skipped.get(.invalid));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.unsupported));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.algorithm));
-    try std.testing.expectEqual(@as(u16, 1), set.skipped.get(.private));
+    try expect.equal(@as(u16, 2), set.skipped.get(.invalid));
+    try expect.equal(@as(u16, 1), set.skipped.get(.unsupported));
+    try expect.equal(@as(u16, 1), set.skipped.get(.algorithm));
+    try expect.equal(@as(u16, 1), set.skipped.get(.private));
     // Read for encryption, an ML-DSA key is not one.
     var encryption = try jwk.KeySet.parse(gpa, doc, .{ .purpose = .encryption });
     defer encryption.deinit();
-    try std.testing.expectEqual(@as(usize, 0), encryption.keys.len);
+    try expect.equal(@as(usize, 0), encryption.keys.len);
     // A private AKP key needs its 32-byte seed; a seed whose key is not `pub` is refused.
-    try std.testing.expectError(error.NotPrivate, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\"}", .{}));
-    try std.testing.expectError(error.InvalidKey, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\",\"priv\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}", .{}));
-    try std.testing.expectError(error.InvalidKey, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\",\"priv\":\"AAAA\"}", .{}));
+    try expect.failure(error.NotPrivate, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\"}", .{}));
+    try expect.failure(error.InvalidKey, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\",\"priv\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}", .{}));
+    try expect.failure(error.InvalidKey, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\",\"priv\":\"AAAA\"}", .{}));
 }

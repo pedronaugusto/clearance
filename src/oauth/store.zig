@@ -5,6 +5,7 @@
 //! with `TokenSet.write` and reads it back with `TokenSet.read`, and keeps
 //! what it wrote as the secret it is.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 
 /// The lock order, of one lock: the stored token sets.
@@ -124,7 +125,7 @@ test "a memory store keeps copies by key, replaces them, and forgets them" {
     var memory: Memory = .init(gpa);
     defer memory.deinit();
     const s = &memory.store;
-    try std.testing.expectEqual(@as(?TokenSet, null), try s.load(io, gpa, "https://rs.example/mcp"));
+    try expect.equal(@as(?TokenSet, null), try s.load(io, gpa, "https://rs.example/mcp"));
     {
         var set = try TokenSet.init(gpa, .{ .access_token = "a1", .refresh_token = "r1", .expires_at = 10 });
         defer set.deinit();
@@ -140,11 +141,11 @@ test "a memory store keeps copies by key, replaces them, and forgets them" {
     }
     var replaced = (try s.load(io, gpa, "https://rs.example/mcp")).?;
     try std.testing.expectEqualStrings("a2", replaced.access_token);
-    try std.testing.expectEqual(@as(?[]const u8, null), replaced.refresh_token);
+    try expect.equal(@as(?[]const u8, null), replaced.refresh_token);
     replaced.deinit();
     try s.forget(io, "https://rs.example/mcp");
     try s.forget(io, "never kept");
-    try std.testing.expectEqual(@as(?TokenSet, null), try s.load(io, gpa, "https://rs.example/mcp"));
+    try expect.equal(@as(?TokenSet, null), try s.load(io, gpa, "https://rs.example/mcp"));
 }
 
 /// A store kept somewhere a wait can be canceled: forgetting is.
@@ -161,5 +162,5 @@ const CanceledStore = struct {
 
 test "a store's forget can say it was canceled" {
     var canceled: CanceledStore = .{};
-    try std.testing.expectError(error.Canceled, canceled.store.forget(std.testing.io, "https://rs.example/mcp"));
+    try expect.failure(error.Canceled, canceled.store.forget(std.testing.io, "https://rs.example/mcp"));
 }

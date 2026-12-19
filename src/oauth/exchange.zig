@@ -140,6 +140,7 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "an exchange's answer is read: the token in wiped memory, its types, expiry and scope; a refresh token not kept" {
     var response = try readResponse(testing.allocator, 200,
@@ -150,19 +151,19 @@ test "an exchange's answer is read: the token in wiped memory, its types, expiry
     try testing.expectEqualStrings("eyJ.jag.sig", issued.token);
     try testing.expectEqualStrings(token_type.id_jag, issued.issued_token_type);
     try testing.expectEqualStrings("N_A", issued.token_type);
-    try testing.expectEqual(@as(?i64, 307), issued.expires_at);
+    try expect.equal(@as(?i64, 307), issued.expires_at);
     try testing.expectEqualStrings("a b", issued.scope.?);
     try testing.expect(std.mem.find(u8, issued.storage.expose(), "never") == null);
 }
 
 test "an answer that is not an exchange's is refused; an error is the server's" {
     const now: ReadOptions = .{ .now = .{ .nanoseconds = 0 } };
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"N_A\"}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"\",\"issued_token_type\":\"x\",\"token_type\":\"N_A\"}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"issued_token_type\":1,\"token_type\":\"N_A\"}", now));
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"access_token\":\"b\",\"issued_token_type\":\"x\",\"token_type\":\"N_A\"}", now));
-    try testing.expectError(error.TooLarge, readResponse(testing.allocator, 200, "{}", .{ .now = now.now, .max_bytes = .literal("1B") }));
-    try testing.expectError(error.UnexpectedStatus, readResponse(testing.allocator, 502, "<html>", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"N_A\"}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"\",\"issued_token_type\":\"x\",\"token_type\":\"N_A\"}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"issued_token_type\":1,\"token_type\":\"N_A\"}", now));
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"access_token\":\"b\",\"issued_token_type\":\"x\",\"token_type\":\"N_A\"}", now));
+    try expect.failure(error.TooLarge, readResponse(testing.allocator, 200, "{}", .{ .now = now.now, .max_bytes = .literal("1B") }));
+    try expect.failure(error.UnexpectedStatus, readResponse(testing.allocator, 502, "<html>", now));
     const refused = try readResponse(testing.allocator, 400, "{\"error\":\"insufficient_user_authentication\",\"error_description\":\"sign in again\"}", now);
-    try testing.expectEqual(errors.Code.insufficient_user_authentication, refused.refused.code);
+    try expect.equal(errors.Code.insufficient_user_authentication, refused.refused.code);
 }

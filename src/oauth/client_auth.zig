@@ -5,6 +5,7 @@
 //! secrets (a client secret, a refresh token, a code verifier), so its body
 //! and its `Authorization` value live in wiped memory.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const time = @import("clearance").time;
 const aegis = @import("aegis");
 const form = @import("uplink.wire").form;
@@ -265,16 +266,16 @@ test "post and none put the client in the body" {
     var post = try formRequest(std.testing.allocator, std.testing.io, .{ .id = "c", .credentials = .{ .client_secret_post = "s&t" } }, &.{.{ .name = "a", .value = "1" }}, ctx);
     defer post.deinit();
     try std.testing.expectEqualStrings("a=1&client_id=c&client_secret=s%26t", post.body.expose());
-    try std.testing.expectEqual(@as(?aegis.SecretBytes, null), post.authorization);
+    try expect.equal(@as(?aegis.SecretBytes, null), post.authorization);
     var none = try formRequest(std.testing.allocator, std.testing.io, .{ .id = "c" }, &.{}, ctx);
     defer none.deinit();
     try std.testing.expectEqualStrings("client_id=c", none.body.expose());
 }
 
 test "the method is chosen from what the server lists, basic when it lists nothing" {
-    try std.testing.expectEqual(Method.client_secret_basic, choose(null, &.{ .client_secret_post, .client_secret_basic }).?);
-    try std.testing.expectEqual(Method.client_secret_post, choose(&.{ "client_secret_post", "none" }, &.{ .client_secret_post, .none }).?);
-    try std.testing.expectEqual(@as(?Method, null), choose(&.{"private_key_jwt"}, &.{.none}));
+    try expect.equal(Method.client_secret_basic, choose(null, &.{ .client_secret_post, .client_secret_basic }).?);
+    try expect.equal(Method.client_secret_post, choose(&.{ "client_secret_post", "none" }, &.{ .client_secret_post, .none }).?);
+    try expect.equal(@as(?Method, null), choose(&.{"private_key_jwt"}, &.{.none}));
 }
 
 test "private_key_jwt signs an assertion of the client, for the issuer, briefly" {
@@ -303,8 +304,8 @@ test "private_key_jwt signs an assertion of the client, for the issuer, briefly"
         .audience = "https://as.example",
         .required = .{ .jti = true, .iat = true },
     }, now, &scratch);
-    try std.testing.expectEqual(@as(?i64, 1_800_000_060), verified.registered.exp);
-    try std.testing.expectEqual(@as(usize, pkce.length), verified.registered.jti.?.len);
+    try expect.equal(@as(?i64, 1_800_000_060), verified.registered.exp);
+    try expect.equal(@as(usize, pkce.length), verified.registered.jti.?.len);
 }
 
 test "client_secret_jwt signs the assertion with HS256 under the secret" {
@@ -314,7 +315,7 @@ test "client_secret_jwt signs the assertion with HS256 under the secret" {
     var request = try formRequest(gpa, std.testing.io, .{ .id = "c", .credentials = .{ .client_secret_jwt = secret } }, &.{}, .{ .issuer = "https://as.example", .now = now });
     defer request.deinit();
     const body = request.body.expose();
-    try std.testing.expectEqual(@as(?aegis.SecretBytes, null), request.authorization);
+    try expect.equal(@as(?aegis.SecretBytes, null), request.authorization);
     const assertion = body[std.mem.find(u8, body, "client_assertion=").? + "client_assertion=".len ..];
     var scratch: [2048]u8 = undefined;
     const verified = try jwt.verify(void, assertion, &.{clearance.Key.hmac(secret)}, .{
@@ -324,9 +325,9 @@ test "client_secret_jwt signs the assertion with HS256 under the secret" {
         .audience = "https://as.example",
         .required = .{ .jti = true, .iat = true },
     }, now, &scratch);
-    try std.testing.expectEqual(clearance.Algorithm.hs256, verified.header.alg);
+    try expect.equal(clearance.Algorithm.hs256, verified.header.alg);
     // A secret shorter than the hash is no HS256 key (RFC 7518 §3.2).
-    try std.testing.expectError(error.InvalidKey, formRequest(gpa, std.testing.io, .{ .id = "c", .credentials = .{ .client_secret_jwt = "short" } }, &.{}, .{ .issuer = "https://as.example", .now = now }));
+    try expect.failure(error.InvalidKey, formRequest(gpa, std.testing.io, .{ .id = "c", .credentials = .{ .client_secret_jwt = "short" } }, &.{}, .{ .issuer = "https://as.example", .now = now }));
 }
 
 test "the mutual TLS methods put client_id in the body, and choose the server's mTLS aliases" {
@@ -341,5 +342,5 @@ test "the mutual TLS methods put client_id in the body, and choose the server's 
     }
     try std.testing.expect(!(Client{ .id = "c" }).mutualTls());
     try std.testing.expect((Client{ .id = "c", .mutual_tls = true }).mutualTls());
-    try std.testing.expectEqual(Method.tls_client_auth, choose(&.{ "private_key_jwt", "tls_client_auth" }, &.{ .self_signed_tls_client_auth, .tls_client_auth }).?);
+    try expect.equal(Method.tls_client_auth, choose(&.{ "private_key_jwt", "tls_client_auth" }, &.{ .self_signed_tls_client_auth, .tls_client_auth }).?);
 }

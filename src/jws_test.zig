@@ -1,4 +1,5 @@
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const testdata = @import("testdata");
 const cloak = @import("cloak");
 const jws = @import("jws.zig");
@@ -37,14 +38,14 @@ test "RFC 7520 4.1 to 4.4: the cookbook's RS256, PS384, ES512 and HS256 signatur
     inline for (.{ .{ "4_1.rsa_v15_signature.json", Algorithm.rs256 }, .{ "4_2.rsa-pss_signature.json", Algorithm.ps384 }, .{ "4_3.ecdsa_signature.json", Algorithm.es512 }, .{ "4_4.hmac-sha2_integrity_protection.json", Algorithm.hs256 } }) |row| {
         var set = try cookbookKey(row[0]);
         defer set.deinit();
-        try std.testing.expectEqual(@as(usize, 1), set.keys.len);
+        try expect.equal(@as(usize, 1), set.keys.len);
         const token = try cookbookCompact(row[0], &buffer);
         const verified = try jws.verify(token, set.keys, .{ .algorithms = &.{row[1]} }, &scratch);
         try std.testing.expectEqualStrings(cookbook_payload, verified.payload);
-        try std.testing.expectEqual(row[1], verified.header.alg);
+        try expect.equal(row[1], verified.header.alg);
         // Not allowed by the caller: refused before any key is touched.
         const other: Algorithm = if (row[1] == .hs256) .rs256 else .hs256;
-        try std.testing.expectError(error.AlgorithmNotAllowed, jws.verify(token, set.keys, .{ .algorithms = &.{other} }, &scratch));
+        try expect.failure(error.AlgorithmNotAllowed, jws.verify(token, set.keys, .{ .algorithms = &.{other} }, &scratch));
     }
 }
 
@@ -54,11 +55,11 @@ test "RFC 7520 4.3: ES512 is P-521's, refused under a P-256 or P-384 key and a s
     const token = try cookbookCompact("4_3.ecdsa_signature.json", &buffer);
     var set = try cookbookKey("4_3.ecdsa_signature.json");
     defer set.deinit();
-    try std.testing.expectEqual(Key.Curve.p521, set.keys[0].material.ec.curve);
+    try expect.equal(Key.Curve.p521, set.keys[0].material.ec.curve);
     try std.testing.expect(set.keys[0].fits(.es512));
     try std.testing.expect(!set.keys[0].fits(.es384));
     // The signature three bytes short: r || s is 132 bytes for P-521.
-    try std.testing.expectError(error.InvalidSignature, jws.verify(token[0 .. token.len - 4], set.keys, .{ .algorithms = &.{.es512} }, &scratch));
+    try expect.failure(error.InvalidSignature, jws.verify(token[0 .. token.len - 4], set.keys, .{ .algorithms = &.{.es512} }, &scratch));
 }
 
 const ed_public = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}";
@@ -79,7 +80,7 @@ test "RFC 8037 A.4 and A.5: Ed25519 signs the example to the RFC's bytes and ver
     const verified = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, &scratch);
     try std.testing.expectEqualStrings("Example of Ed25519 signing", verified.payload);
     // The same key under the fully specified name (RFC 9864) is another algorithm: the header says EdDSA.
-    try std.testing.expectError(error.AlgorithmNotAllowed, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.ed25519} }, &scratch));
+    try expect.failure(error.AlgorithmNotAllowed, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.ed25519} }, &scratch));
 
     const key = try edPrivate();
     defer key.deinit();
@@ -112,8 +113,8 @@ test "RFC 7520 4.1: the cookbook's private RSA JWK signs the example to its byte
     try jws.sign(gpa, std.testing.io, &out.writer, .{ .kid = private.public.kid }, cookbook_payload, try jws.Signer.fromJwk(&private, .rs256));
     try std.testing.expectEqualStrings(expected, out.written());
     // An RSA key names no algorithm of its own, and the cookbook's JWK has no `alg`.
-    try std.testing.expectError(error.InvalidKey, jws.Signer.fromJwk(&private, null));
-    try std.testing.expectError(error.InvalidKey, jws.Signer.fromJwk(&private, .es256));
+    try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&private, null));
+    try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&private, .es256));
 }
 
 test "RFC 7520 4.2: the cookbook's private RSA JWK signs PS384, and the token verifies with its public half" {
@@ -136,7 +137,7 @@ test "RFC 7520 4.3: the cookbook's private P-521 JWK signs ES512, and the token 
     try jws.sign(gpa, std.testing.io, &out.writer, .{}, cookbook_payload, try jws.Signer.fromJwk(&private, null));
     var scratch: [8192]u8 = undefined;
     const verified = try jws.verify(out.written(), &.{private.public}, .{ .algorithms = &.{.es512} }, &scratch);
-    try std.testing.expectEqual(Algorithm.es512, verified.header.alg);
+    try expect.equal(Algorithm.es512, verified.header.alg);
     try std.testing.expectEqualStrings(cookbook_payload, verified.payload);
     // The public half written back reads as the same key.
     var written: std.Io.Writer.Allocating = .init(gpa);
@@ -144,7 +145,7 @@ test "RFC 7520 4.3: the cookbook's private P-521 JWK signs ES512, and the token 
     try jwk.writePublic(&written.writer, private.public);
     var again = try jwk.KeySet.parse(gpa, written.written(), .{});
     defer again.deinit();
-    try std.testing.expectEqualSlices(u8, private.public.material.ec.point, again.keys[0].material.ec.point);
+    try expect.equalSlices(u8, private.public.material.ec.point, again.keys[0].material.ec.point);
 }
 
 /// RFC 8037 A.1's private key.
@@ -175,7 +176,7 @@ test "Wycheproof's private P-256 JWK signs ES256, and the token verifies with it
     try jws.sign(gpa, std.testing.io, &out.writer, .{}, "payload", try jws.Signer.fromJwk(&private, null));
     var scratch: [2048]u8 = undefined;
     _ = try jws.verify(out.written(), &.{private.public}, .{ .algorithms = &.{.es256} }, &scratch);
-    try std.testing.expectError(error.InvalidKey, jws.Signer.fromJwk(&private, .es384));
+    try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&private, .es384));
 }
 
 test "a private JWK is refused for what it is, each by its error" {
@@ -194,8 +195,8 @@ test "a private JWK is refused for what it is, each by its error" {
         .{ error.InvalidAlgorithm, "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"ES256\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}" },
         .{ error.InvalidDocument, "[]" },
     };
-    for (cases) |case| try std.testing.expectError(case[0], jwk.PrivateKey.parse(gpa, case[1], .{}));
-    try std.testing.expectError(error.TooLarge, jwk.PrivateKey.parse(gpa, ed_private_jwk, .{ .max_bytes = .literal("64B") }));
+    for (cases) |case| try expect.failure(case[0], jwk.PrivateKey.parse(gpa, case[1], .{}));
+    try expect.failure(error.TooLarge, jwk.PrivateKey.parse(gpa, ed_private_jwk, .{ .max_bytes = .literal("64B") }));
 }
 
 test "an RSA private JWK without its CRT members, or with more primes, is not one clearance signs with" {
@@ -207,7 +208,7 @@ test "an RSA private JWK without its CRT members, or with more primes, is not on
         if (comptime std.mem.eql(u8, change, "p")) _ = key.swapRemove("p") else try key.put(doc.arena.allocator(), "oth", .{ .integer = 1 });
         const text = try std.json.Stringify.valueAlloc(gpa, std.json.Value{ .object = key }, .{});
         defer gpa.free(text);
-        try std.testing.expectError(error.UnsupportedKey, jwk.PrivateKey.parse(gpa, text, .{}));
+        try expect.failure(error.UnsupportedKey, jwk.PrivateKey.parse(gpa, text, .{}));
     }
 }
 
@@ -236,14 +237,14 @@ test "a signature made with each algorithm verifies with its key and no other" {
         const other_secret: [64]u8 = @splat(0x5d);
         var other = Key.hmac(&other_secret);
         other.kid = "k1";
-        try std.testing.expectError(error.InvalidSignature, jws.verify(out.written(), &.{other}, .{ .algorithms = &.{alg} }, &scratch));
+        try expect.failure(error.InvalidSignature, jws.verify(out.written(), &.{other}, .{ .algorithms = &.{alg} }, &scratch));
         // A key with another kid is not the token's key.
         var stranger = Key.hmac(&secret);
         stranger.kid = "k2";
-        try std.testing.expectError(error.NoKey, jws.verify(out.written(), &.{stranger}, .{ .algorithms = &.{alg} }, &scratch));
+        try expect.failure(error.NoKey, jws.verify(out.written(), &.{stranger}, .{ .algorithms = &.{alg} }, &scratch));
     }
     // An HMAC secret shorter than the hash is refused both ways (RFC 7518 3.2).
-    try std.testing.expectError(error.InvalidKey, jws.sign(gpa, std.testing.io, &out.writer, .{}, "p", .{ .hmac = .{ .alg = .hs512, .secret = secret[0..32] } }));
+    try expect.failure(error.InvalidKey, jws.sign(gpa, std.testing.io, &out.writer, .{}, "p", .{ .hmac = .{ .alg = .hs512, .secret = secret[0..32] } }));
 }
 
 test "the header's own key, a third dot, crit and none are refused" {
@@ -251,17 +252,17 @@ test "the header's own key, a third dot, crit and none are refused" {
     const secret: [32]u8 = @splat(7);
     const keys = [_]Key{Key.hmac(&secret)};
     // {"alg":"none"}.payload. : `none` is not an algorithm here.
-    try std.testing.expectError(error.AlgorithmNotAllowed, jws.verify("eyJhbGciOiJub25lIn0.cGF5bG9hZA.", &keys, .{ .algorithms = all }, &scratch));
-    try std.testing.expectError(error.Malformed, jws.verify("a.b.c.d", &keys, .{ .algorithms = all }, &scratch));
-    try std.testing.expectError(error.Malformed, jws.verify("a.b", &keys, .{ .algorithms = all }, &scratch));
+    try expect.failure(error.AlgorithmNotAllowed, jws.verify("eyJhbGciOiJub25lIn0.cGF5bG9hZA.", &keys, .{ .algorithms = all }, &scratch));
+    try expect.failure(error.Malformed, jws.verify("a.b.c.d", &keys, .{ .algorithms = all }, &scratch));
+    try expect.failure(error.Malformed, jws.verify("a.b", &keys, .{ .algorithms = all }, &scratch));
     const dots: [20000]u8 = @splat('.');
-    try std.testing.expectError(error.TooLarge, jws.verify(&dots, &keys, .{ .algorithms = all }, &scratch));
-    try std.testing.expectError(error.Malformed, jws.verify(dots[0..100], &keys, .{ .algorithms = all }, &scratch));
+    try expect.failure(error.TooLarge, jws.verify(&dots, &keys, .{ .algorithms = all }, &scratch));
+    try expect.failure(error.Malformed, jws.verify(dots[0..100], &keys, .{ .algorithms = all }, &scratch));
     // {"alg":"HS256","crit":["exp"],"exp":1}
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try out.writer.writeAll("eyJhbGciOiJIUzI1NiIsImNyaXQiOlsiZXhwIl0sImV4cCI6MX0.cA.");
-    try std.testing.expectError(error.UnsupportedCritical, jws.verify(out.written(), &keys, .{ .algorithms = all }, &scratch));
+    try expect.failure(error.UnsupportedCritical, jws.verify(out.written(), &keys, .{ .algorithms = all }, &scratch));
 }
 
 test "a key set picks by kid; without a kid only a single fitting key verifies" {
@@ -276,7 +277,7 @@ test "a key set picks by kid; without a kid only a single fitting key verifies" 
     var scratch: [4096]u8 = undefined;
     try jws.sign(gpa, std.testing.io, &out.writer, .{}, "p", .{ .hmac = .{ .alg = .hs256, .secret = &b } });
     // Two fit and the token names none: nothing to choose by.
-    try std.testing.expectError(error.NoKey, jws.verify(out.written(), &.{ ka, kb }, .{ .algorithms = &.{.hs256} }, &scratch));
+    try expect.failure(error.NoKey, jws.verify(out.written(), &.{ ka, kb }, .{ .algorithms = &.{.hs256} }, &scratch));
     _ = try jws.verify(out.written(), &.{kb}, .{ .algorithms = &.{.hs256} }, &scratch);
     out.clearRetainingCapacity();
     try jws.sign(gpa, std.testing.io, &out.writer, .{ .kid = "b" }, "p", .{ .hmac = .{ .alg = .hs256, .secret = &b } });
@@ -289,7 +290,7 @@ test "verifying allocates nothing and needs only the scratch it asks for" {
     var scratch: [2048]u8 = undefined;
     const length = jws.scratchLength(ed_token.len);
     _ = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..length]);
-    try std.testing.expectError(error.ScratchTooSmall, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0 .. length - 1]));
+    try expect.failure(error.ScratchTooSmall, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0 .. length - 1]));
 }
 
 test "inspect reads a token it cannot verify, and refuses one that is not signed or not well formed" {
@@ -305,16 +306,16 @@ test "inspect reads a token it cannot verify, and refuses one that is not signed
     try std.testing.expectEqualStrings("Example of Ed25519 signing", ed.payload);
 
     // {"alg":"none"}, {"alg":"NONE"}, {"alg":""}, and a token with no signature.
-    try std.testing.expectError(error.Unsigned, jws.inspect("eyJhbGciOiJub25lIn0.cGF5bG9hZA.c2ln", .literal("16KiB"), &scratch));
-    try std.testing.expectError(error.Unsigned, jws.inspect("eyJhbGciOiJOT05FIn0.cGF5bG9hZA.c2ln", .literal("16KiB"), &scratch));
-    try std.testing.expectError(error.Unsigned, jws.inspect("eyJhbGciOiIifQ.cGF5bG9hZA.c2ln", .literal("16KiB"), &scratch));
-    try std.testing.expectError(error.Unsigned, jws.inspect("eyJhbGciOiJFZERTQSJ9.cGF5bG9hZA.", .literal("16KiB"), &scratch));
-    try std.testing.expectError(error.Malformed, jws.inspect("eyJhbGciOiJFZERTQSJ9.cGF5bG9hZA", .literal("16KiB"), &scratch));
-    try std.testing.expectError(error.Malformed, jws.inspect("eyJhbGciOiJFZERTQSJ9.cGF5bG9hZA.c2ln.x", .literal("16KiB"), &scratch));
-    try std.testing.expectError(error.TooLarge, jws.inspect(ed_token, .literal("64B"), &scratch));
+    try expect.failure(error.Unsigned, jws.inspect("eyJhbGciOiJub25lIn0.cGF5bG9hZA.c2ln", .literal("16KiB"), &scratch));
+    try expect.failure(error.Unsigned, jws.inspect("eyJhbGciOiJOT05FIn0.cGF5bG9hZA.c2ln", .literal("16KiB"), &scratch));
+    try expect.failure(error.Unsigned, jws.inspect("eyJhbGciOiIifQ.cGF5bG9hZA.c2ln", .literal("16KiB"), &scratch));
+    try expect.failure(error.Unsigned, jws.inspect("eyJhbGciOiJFZERTQSJ9.cGF5bG9hZA.", .literal("16KiB"), &scratch));
+    try expect.failure(error.Malformed, jws.inspect("eyJhbGciOiJFZERTQSJ9.cGF5bG9hZA", .literal("16KiB"), &scratch));
+    try expect.failure(error.Malformed, jws.inspect("eyJhbGciOiJFZERTQSJ9.cGF5bG9hZA.c2ln.x", .literal("16KiB"), &scratch));
+    try expect.failure(error.TooLarge, jws.inspect(ed_token, .literal("64B"), &scratch));
     // {"alg":"HS256","crit":["exp"],"exp":1}
-    try std.testing.expectError(error.UnsupportedCritical, jws.inspect("eyJhbGciOiJIUzI1NiIsImNyaXQiOlsiZXhwIl0sImV4cCI6MX0.cA.c2ln", .literal("16KiB"), &scratch));
-    try std.testing.expectError(error.ScratchTooSmall, jws.inspect(ed_token, .literal("16KiB"), scratch[0..16]));
+    try expect.failure(error.UnsupportedCritical, jws.inspect("eyJhbGciOiJIUzI1NiIsImNyaXQiOlsiZXhwIl0sImV4cCI6MX0.cA.c2ln", .literal("16KiB"), &scratch));
+    try expect.failure(error.ScratchTooSmall, jws.inspect(ed_token, .literal("16KiB"), scratch[0..16]));
 }
 
 test "an external signer signs what clearance built, and its token verifies" {
@@ -336,8 +337,8 @@ test "an external signer signs what clearance built, and its token verifies" {
     try jws.sign(gpa, std.testing.io, &out.writer, .{}, "Example of Ed25519 signing", .{ .external = .{ .alg = .eddsa, .context = &kms, .sign = Kms.sign } });
     // Ed25519 is deterministic: the RFC's own token.
     try std.testing.expectEqualStrings(ed_token, out.written());
-    try std.testing.expectEqual(@as(u32, 1), kms.calls);
-    try std.testing.expectError(error.SigningFailed, jws.sign(gpa, std.testing.io, &out.writer, .{}, "x", .{ .external = .{ .alg = .es256, .context = &kms, .sign = Kms.sign } }));
+    try expect.equal(@as(u32, 1), kms.calls);
+    try expect.failure(error.SigningFailed, jws.sign(gpa, std.testing.io, &out.writer, .{}, "x", .{ .external = .{ .alg = .es256, .context = &kms, .sign = Kms.sign } }));
 }
 
 /// RFC 9964 A.1's example of `name`: the private JWK, the token, and the
@@ -367,8 +368,8 @@ test "RFC 9964 A.1: each ML-DSA example verifies with its public JWK, named by i
 
         var set = try jwk.KeySet.parse(gpa, public_text, .{});
         defer set.deinit();
-        try std.testing.expectEqual(@as(usize, 1), set.keys.len);
-        try std.testing.expectEqual(row[1].mldsa().?, set.keys[0].material.akp.level);
+        try expect.equal(@as(usize, 1), set.keys.len);
+        try expect.equal(row[1].mldsa().?, set.keys[0].material.akp.level);
         // RFC 9964 §6: the examples' kid is the key's thumbprint over alg, kty and pub.
         var thumbprint: std.Io.Writer.Allocating = .init(gpa);
         defer thumbprint.deinit();
@@ -376,24 +377,24 @@ test "RFC 9964 A.1: each ML-DSA example verifies with its public JWK, named by i
         try std.testing.expectEqualStrings(set.keys[0].kid.?, thumbprint.written());
 
         const verified = try jws.verify(example.value.jws, set.keys, .{ .algorithms = &.{row[1]} }, &scratch);
-        try std.testing.expectEqual(row[1], verified.header.alg);
+        try expect.equal(row[1], verified.header.alg);
         try std.testing.expectEqualStrings("It\xe2\x80\x99s a dangerous business, Frodo, going out your door.", verified.payload);
         // Another level is another algorithm: not allowed, and not this key's.
         const other: Algorithm = if (row[1] == .ml_dsa_44) .ml_dsa_65 else .ml_dsa_44;
-        try std.testing.expectError(error.AlgorithmNotAllowed, jws.verify(example.value.jws, set.keys, .{ .algorithms = &.{other} }, &scratch));
+        try expect.failure(error.AlgorithmNotAllowed, jws.verify(example.value.jws, set.keys, .{ .algorithms = &.{other} }, &scratch));
         try std.testing.expect(!set.keys[0].fits(other));
         // One bit of the signature's last character changed.
         const tampered = try gpa.dupe(u8, example.value.jws);
         defer gpa.free(tampered);
         tampered[tampered.len - 1] = if (tampered[tampered.len - 1] == 'A') 'B' else 'A';
-        try std.testing.expectError(error.InvalidSignature, jws.verify(tampered, set.keys, .{ .algorithms = &.{row[1]} }, &scratch));
+        try expect.failure(error.InvalidSignature, jws.verify(tampered, set.keys, .{ .algorithms = &.{row[1]} }, &scratch));
 
         // The private JWK: its seed, its algorithm named by its own alg.
         var private = try jwk.PrivateKey.parse(gpa, private_text, .{});
         defer private.deinit();
         const signer = try jws.Signer.fromJwk(&private, null);
-        try std.testing.expectEqual(row[1], signer.algorithm());
-        try std.testing.expectError(error.InvalidKey, jws.Signer.fromJwk(&private, other));
+        try expect.equal(row[1], signer.algorithm());
+        try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&private, other));
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
         try jws.sign(gpa, std.testing.io, &out.writer, .{ .kid = private.public.kid }, "payload", signer);
@@ -415,5 +416,5 @@ test "RFC 9964 A.1: ML-DSA-44's example signature is the deterministic one over 
     const signature = try std.fmt.hexToBytes(&expected, example.value.raw_signature);
     const noise: [32]u8 = @splat(0);
     var out: [cloak.PrivateKey.max_signature]u8 = undefined;
-    try std.testing.expectEqualSlices(u8, signature, try private.key.sign(.{ .mldsa = .mldsa44 }, signing_input, &noise, &out));
+    try expect.equalSlices(u8, signature, try private.key.sign(.{ .mldsa = .mldsa44 }, signing_input, &noise, &out));
 }

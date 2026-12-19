@@ -4,6 +4,7 @@
 //! checked against the authorization server (RFC 9207), then the code or the
 //! error.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const wire = @import("uplink.wire");
 const form = wire.form;
 const url = @import("url.zig");
@@ -229,7 +230,7 @@ test "the authorization URL carries PKCE, the resources and the endpoint's own q
     w = .fixed(&buffer);
     try writeUrl(&w, "https://as.example/authorize", .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" });
     try std.testing.expect(std.mem.startsWith(u8, w.buffered(), "https://as.example/authorize?response_type=code&"));
-    try std.testing.expectError(error.NotHttps, writeUrl(&w, "http://as.example/authorize", .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" }));
+    try expect.failure(error.NotHttps, writeUrl(&w, "http://as.example/authorize", .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" }));
 }
 
 test "the parameters are one list: every member once, in order, client_id left out when asked" {
@@ -237,11 +238,11 @@ test "the parameters are one list: every member once, in order, client_id left o
     var it: Params = .{ .request = request, .client_id = false };
     const names = [_][]const u8{ "response_type", "redirect_uri", "state", "code_challenge", "code_challenge_method", "scope", "resource", "resource", "nonce", "dpop_jkt", "prompt" };
     for (names) |n| try std.testing.expectEqualStrings(n, it.next().?.name);
-    try std.testing.expectEqual(@as(?form.Pair, null), it.next());
+    try expect.equal(@as(?form.Pair, null), it.next());
     var bare: Params = .{ .request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" } };
     var count: usize = 0;
     while (bare.next()) |_| count += 1;
-    try std.testing.expectEqual(@as(usize, 6), count);
+    try expect.equal(@as(usize, 6), count);
     var buffer: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buffer);
     try writePushedUrl(&w, "https://as.example/authorize", "s6BhdRkqt3", "urn:ietf:params:oauth:request_uri:6esc_11ACC5bwc014ltc14eY22c");
@@ -253,18 +254,18 @@ test "a callback is checked for state, then iss, then read" {
     const expected: Expected = .{ .state = "s1", .issuer = "https://as.example", .issuer_required = false };
     const got = try readCallback("code=abc%2Bd&state=s1", expected, &scratch);
     try std.testing.expectEqualStrings("abc+d", got.code);
-    try std.testing.expectError(error.StateMismatch, readCallback("code=abc&state=s2", expected, &scratch));
-    try std.testing.expectError(error.StateMismatch, readCallback("code=abc", expected, &scratch));
-    try std.testing.expectError(error.Malformed, readCallback("code=a&code=b&state=s1", expected, &scratch));
-    try std.testing.expectError(error.Malformed, readCallback("code=a&state=s1&state=s1", expected, &scratch));
-    try std.testing.expectError(error.MissingCode, readCallback("state=s1", expected, &scratch));
-    try std.testing.expectError(error.MissingCode, readCallback("code&state=s1", expected, &scratch));
-    try std.testing.expectError(error.StateMismatch, readCallback("code=a&state", expected, &scratch));
+    try expect.failure(error.StateMismatch, readCallback("code=abc&state=s2", expected, &scratch));
+    try expect.failure(error.StateMismatch, readCallback("code=abc", expected, &scratch));
+    try expect.failure(error.Malformed, readCallback("code=a&code=b&state=s1", expected, &scratch));
+    try expect.failure(error.Malformed, readCallback("code=a&state=s1&state=s1", expected, &scratch));
+    try expect.failure(error.MissingCode, readCallback("state=s1", expected, &scratch));
+    try expect.failure(error.MissingCode, readCallback("code&state=s1", expected, &scratch));
+    try expect.failure(error.StateMismatch, readCallback("code=a&state", expected, &scratch));
     try std.testing.expectEqualStrings("a", (try readCallback("&&code=a&&st%61te=s1&", expected, &scratch)).code);
     const refused = try readCallback("error=access_denied&error_description=no+thanks&state=s1", expected, &scratch);
-    try std.testing.expectEqual(errors.Code.access_denied, refused.refused.code);
+    try expect.equal(errors.Code.access_denied, refused.refused.code);
     try std.testing.expectEqualStrings("no thanks", refused.refused.description.slice());
-    try std.testing.expectError(error.TooLarge, readCallback("code=abc&state=s1", expected, scratch[0..4]));
+    try expect.failure(error.TooLarge, readCallback("code=abc&state=s1", expected, scratch[0..4]));
     try std.testing.expectEqualStrings("code=1&state=2", queryOf("http://127.0.0.1/cb?code=1&state=2#frag"));
 }
 
@@ -272,15 +273,15 @@ test "RFC 9207: iss compared as a string, required when advertised, checked when
     var scratch: [256]u8 = undefined;
     const advertised: Expected = .{ .state = "s", .issuer = "https://as.example/", .issuer_required = true };
     _ = try readCallback("code=c&state=s&iss=https%3A%2F%2Fas.example%2F", advertised, &scratch);
-    try std.testing.expectError(error.MissingIssuer, readCallback("code=c&state=s", advertised, &scratch));
-    try std.testing.expectError(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2Fevil.example%2F", advertised, &scratch));
+    try expect.failure(error.MissingIssuer, readCallback("code=c&state=s", advertised, &scratch));
+    try expect.failure(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2Fevil.example%2F", advertised, &scratch));
     // A normalized form is another string.
-    try std.testing.expectError(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2FAS.example%2F", advertised, &scratch));
-    try std.testing.expectError(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2Fas.example", advertised, &scratch));
+    try expect.failure(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2FAS.example%2F", advertised, &scratch));
+    try expect.failure(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2Fas.example", advertised, &scratch));
     const silent: Expected = .{ .state = "s", .issuer = "https://as.example/", .issuer_required = false };
     _ = try readCallback("code=c&state=s", silent, &scratch);
-    try std.testing.expectError(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2Fevil.example%2F", silent, &scratch));
-    try std.testing.expectError(error.IssuerMismatch, readCallback("error=access_denied&state=s&iss=x", silent, &scratch));
+    try expect.failure(error.IssuerMismatch, readCallback("code=c&state=s&iss=https%3A%2F%2Fevil.example%2F", silent, &scratch));
+    try expect.failure(error.IssuerMismatch, readCallback("error=access_denied&state=s&iss=x", silent, &scratch));
 }
 
 test "a request object by value: client_id and request, response_type always, scope for OpenID Connect" {

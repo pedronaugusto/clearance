@@ -3,6 +3,7 @@
 //! the alphabet, a length no encoding has, or a last character whose unused
 //! bits are not zero is refused, so one value has exactly one encoding.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 
 const codecs = std.base64.url_safe_no_pad;
 
@@ -64,10 +65,10 @@ pub fn encode(w: *std.Io.Writer, bytes: []const u8) std.Io.Writer.Error!void {
 test "decoding is strict: padding, foreign characters, impossible lengths and set unused bits are refused" {
     var out: [16]u8 = undefined;
     try std.testing.expectEqualStrings("hi", try decode(&out, "aGk"));
-    try std.testing.expectError(error.Invalid, decode(&out, "aGk="));
-    try std.testing.expectError(error.Invalid, decode(&out, "aGl"));
-    try std.testing.expectError(error.Invalid, decode(&out, "a+k"));
-    try std.testing.expectError(error.Invalid, decode(&out, "aGkaa"));
-    try std.testing.expectError(error.Invalid, decode(&out, "aGk."));
+    try expect.failure(error.Invalid, decode(&out, "aGk="));
+    try expect.failure(error.Invalid, decode(&out, "aGl"));
+    try expect.failure(error.Invalid, decode(&out, "a+k"));
+    try expect.failure(error.Invalid, decode(&out, "aGkaa"));
+    try expect.failure(error.Invalid, decode(&out, "aGk."));
     try std.testing.expectEqualStrings("", try decode(&out, ""));
 }

@@ -142,6 +142,7 @@ fn seenBefore(list: []const u8, at: usize, s: []const u8) bool {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "a Bearer challenge is read among others, its error and metadata kept" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -150,15 +151,15 @@ test "a Bearer challenge is read among others, its error and metadata kept" {
         "Basic realm=\"x\"",
         "Bearer error=\"insufficient_scope\", scope=\"files:read files:write\", resource_metadata=\"https://rs.example/.well-known/oauth-protected-resource/mcp\"",
     })).?;
-    try testing.expectEqual(errors.Code.insufficient_scope, b.@"error".?);
+    try expect.equal(errors.Code.insufficient_scope, b.@"error".?);
     try testing.expectEqualStrings("files:read files:write", b.scope.?);
     try testing.expectEqualStrings("https://rs.example/.well-known/oauth-protected-resource/mcp", b.resource_metadata.?);
     const bare = (try read(arena.allocator(), &.{"bearer"})).?;
-    try testing.expectEqual(@as(?errors.Code, null), bare.@"error");
-    try testing.expectEqual(@as(?Bearer, null), try read(arena.allocator(), &.{"Basic realm=\"x\""}));
-    try testing.expectError(error.MalformedChallenge, read(arena.allocator(), &.{"Bearer error=\"x"}));
+    try expect.equal(@as(?errors.Code, null), bare.@"error");
+    try expect.equal(@as(?Bearer, null), try read(arena.allocator(), &.{"Basic realm=\"x\""}));
+    try expect.failure(error.MalformedChallenge, read(arena.allocator(), &.{"Bearer error=\"x"}));
     const dpop = (try readScheme(arena.allocator(), &.{"Bearer, DPoP error=\"use_dpop_nonce\", algs=\"ES256\""}, .dpop)).?;
-    try testing.expectEqual(errors.Code.use_dpop_nonce, dpop.@"error".?);
+    try expect.equal(errors.Code.use_dpop_nonce, dpop.@"error".?);
     try testing.expectEqualStrings("ES256", dpop.algs.?);
 }
 
@@ -176,15 +177,15 @@ test "a challenge is written quoted, and refuses what it cannot quote" {
     w = .fixed(&buffer);
     try write(&w, .{ .scheme = .dpop, .@"error" = .use_dpop_nonce, .algs = "ES256 EdDSA" });
     try testing.expectEqualStrings("DPoP error=\"use_dpop_nonce\", algs=\"ES256 EdDSA\"", w.buffered());
-    try testing.expectError(error.InvalidValue, write(&w, .{ .error_description = "say \"hi\"" }));
-    try testing.expectError(error.InvalidError, write(&w, .{ .@"error" = .other }));
+    try expect.failure(error.InvalidValue, write(&w, .{ .error_description = "say \"hi\"" }));
+    try expect.failure(error.InvalidError, write(&w, .{ .@"error" = .other }));
     // What is written reads back.
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     w = .fixed(&buffer);
     try write(&w, .{ .@"error" = .invalid_token, .error_description = "expired", .resource_metadata = "https://rs.example/m" });
     const back = (try read(arena.allocator(), &.{w.buffered()})).?;
-    try testing.expectEqual(errors.Code.invalid_token, back.@"error".?);
+    try expect.equal(errors.Code.invalid_token, back.@"error".?);
     try testing.expectEqualStrings("expired", back.error_description.?);
 }
 

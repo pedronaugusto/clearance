@@ -3,6 +3,7 @@
 //! clearance has allowed, and must be accepted exactly when the file says
 //! `valid`.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const testdata = @import("testdata");
 const jws = @import("jws.zig");
 const jwk = @import("jwk.zig");
@@ -79,18 +80,18 @@ fn campaign(comptime file: []const u8) !Outcome {
 
 test "Wycheproof json_web_signature_test: every compact JWS accepted exactly when valid" {
     const outcome = try campaign("json_web_signature_test.json");
-    try std.testing.expectEqual(@as(usize, 393), outcome.passed);
-    try std.testing.expectEqual(@as(usize, 0), outcome.mismatches);
+    try expect.equal(@as(usize, 393), outcome.passed);
+    try expect.equal(@as(usize, 0), outcome.mismatches);
 }
 
 test "Wycheproof json_web_key_test: key sets, duplicate and mixed keys" {
     const outcome = try campaign("json_web_key_test.json");
-    try std.testing.expectEqual(@as(usize, 26), outcome.passed);
-    try std.testing.expectEqual(@as(usize, 0), outcome.mismatches);
+    try expect.equal(@as(usize, 26), outcome.passed);
+    try expect.equal(@as(usize, 0), outcome.mismatches);
 }
 
 test "Wycheproof json_web_crypto_test: the compact JWS cases" {
     const outcome = try campaign("json_web_crypto_test.json");
-    try std.testing.expectEqual(@as(usize, 48), outcome.passed);
-    try std.testing.expectEqual(@as(usize, 0), outcome.mismatches);
+    try expect.equal(@as(usize, 48), outcome.passed);
+    try expect.equal(@as(usize, 0), outcome.mismatches);
 }

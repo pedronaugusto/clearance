@@ -197,6 +197,7 @@ fn readSigned(comptime Claims: type, token: []const u8, expected: Expected, sign
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "OIDC Core §5.3.2's answer is read for its subject, and refused for another" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -211,11 +212,11 @@ test "OIDC Core §5.3.2's answer is read for its subject, and refused for anothe
     try testing.expectEqualStrings("Jane Doe", r.claims.name.?);
     try testing.expect(r.claims.email_verified.?);
     try testing.expectEqualStrings("US", r.claims.address.?.country.?);
-    try testing.expectError(error.WrongSubject, readResponse(Standard, a, 200, "application/json", &.{}, body, .{ .subject = "248289761002" }, .{}));
-    try testing.expectError(error.InvalidResponse, readResponse(Standard, a, 200, "application/json", &.{}, "{\"name\":\"x\"}", .{ .subject = "s" }, .{}));
-    try testing.expectError(error.InvalidResponse, readResponse(Standard, a, 200, "application/json", &.{}, "{\"sub\":\"s\",\"email_verified\":\"true\"}", .{ .subject = "s" }, .{}));
-    try testing.expectError(error.InvalidResponse, readResponse(Standard, a, 200, "application/json", &.{}, "{\"sub\":\"s\",\"sub\":\"t\"}", .{ .subject = "s" }, .{}));
-    try testing.expectError(error.WrongForm, readResponse(Standard, a, 200, "application/jwt", &.{}, "e.y.j", .{ .subject = "s" }, .{}));
+    try expect.failure(error.WrongSubject, readResponse(Standard, a, 200, "application/json", &.{}, body, .{ .subject = "248289761002" }, .{}));
+    try expect.failure(error.InvalidResponse, readResponse(Standard, a, 200, "application/json", &.{}, "{\"name\":\"x\"}", .{ .subject = "s" }, .{}));
+    try expect.failure(error.InvalidResponse, readResponse(Standard, a, 200, "application/json", &.{}, "{\"sub\":\"s\",\"email_verified\":\"true\"}", .{ .subject = "s" }, .{}));
+    try expect.failure(error.InvalidResponse, readResponse(Standard, a, 200, "application/json", &.{}, "{\"sub\":\"s\",\"sub\":\"t\"}", .{ .subject = "s" }, .{}));
+    try expect.failure(error.WrongForm, readResponse(Standard, a, 200, "application/jwt", &.{}, "e.y.j", .{ .subject = "s" }, .{}));
 }
 
 test "a refusal is read from the challenge, else from the body" {
@@ -223,11 +224,11 @@ test "a refusal is read from the challenge, else from the body" {
     defer arena.deinit();
     const a = arena.allocator();
     const r = try readResponse(Standard, a, 401, "", &.{"Bearer error=\"invalid_token\", error_description=\"The Access Token expired\""}, "", .{ .subject = "s" }, .{});
-    try testing.expectEqual(errors.Code.invalid_token, r.refused.code);
+    try expect.equal(errors.Code.invalid_token, r.refused.code);
     try testing.expectEqualStrings("The Access Token expired", r.refused.description.slice());
     const body = try readResponse(Standard, a, 403, "application/json", &.{}, "{\"error\":\"insufficient_scope\"}", .{ .subject = "s" }, .{});
-    try testing.expectEqual(errors.Code.insufficient_scope, body.refused.code);
-    try testing.expectError(error.UnexpectedStatus, readResponse(Standard, a, 500, "text/html", &.{}, "<html>", .{ .subject = "s" }, .{}));
+    try expect.equal(errors.Code.insufficient_scope, body.refused.code);
+    try expect.failure(error.UnexpectedStatus, readResponse(Standard, a, 500, "text/html", &.{}, "<html>", .{ .subject = "s" }, .{}));
 }
 
 test "a signed answer is verified, its issuer, audience and subject held" {
@@ -254,10 +255,10 @@ test "a signed answer is verified, its issuer, audience and subject held" {
     const expected: Expected = .{ .subject = "u1", .signed = signed };
     try testing.expectEqualStrings("Jane", (try readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[0], expected, .{})).claims.name.?);
     try testing.expectEqualStrings("Jane", (try readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[1], expected, .{})).claims.name.?);
-    try testing.expectError(error.InvalidSignature, readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[2], expected, .{}));
-    try testing.expectError(error.InvalidSignature, readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[3], expected, .{}));
-    try testing.expectError(error.WrongSubject, readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[4], expected, .{}));
-    try testing.expectError(error.WrongForm, readResponse(Standard, a, 200, "application/json", &.{}, "{\"sub\":\"u1\"}", expected, .{}));
+    try expect.failure(error.InvalidSignature, readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[2], expected, .{}));
+    try expect.failure(error.InvalidSignature, readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[3], expected, .{}));
+    try expect.failure(error.WrongSubject, readResponse(Standard, a, 200, "application/jwt", &.{}, tokens[4], expected, .{}));
+    try expect.failure(error.WrongForm, readResponse(Standard, a, 200, "application/json", &.{}, "{\"sub\":\"u1\"}", expected, .{}));
 }
 
 test "an encrypted answer is decrypted: its content the claims, or the signed JWT when signing was registered too" {
@@ -281,8 +282,8 @@ test "an encrypted answer is decrypted: its content the claims, or the signed JW
     const plain: Expected = .{ .subject = "u1" };
     const sealed = try seal(a, "{\"sub\":\"u1\",\"name\":\"Jane\"}", null, &recipient);
     try testing.expectEqualStrings("Jane", (try readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, sealed, encrypted, plain, .{})).claims.name.?);
-    try testing.expectError(error.WrongSubject, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, try seal(a, "{\"sub\":\"u2\"}", null, &recipient), encrypted, plain, .{}));
-    try testing.expectError(error.WrongForm, readEncryptedResponse(Standard, testing.io, a, 200, "application/json", &.{}, "{\"sub\":\"u1\"}", encrypted, plain, .{}));
+    try expect.failure(error.WrongSubject, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, try seal(a, "{\"sub\":\"u2\"}", null, &recipient), encrypted, plain, .{}));
+    try expect.failure(error.WrongForm, readEncryptedResponse(Standard, testing.io, a, 200, "application/json", &.{}, "{\"sub\":\"u1\"}", encrypted, plain, .{}));
     // Signed then encrypted: the content is a JWT the keys verify.
     const secret: [32]u8 = @splat(0x55);
     const keys = [_]clearance.Key{clearance.Key.hmac(&secret)};
@@ -293,12 +294,12 @@ test "an encrypted answer is decrypted: its content the claims, or the signed JW
     try testing.expectEqualStrings("Jane", (try readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, try seal(a, signed.written(), "JWT", &recipient), encrypted, both, .{})).claims.name.?);
     // A signed answer that was not encrypted, the claims encrypted unsigned,
     // and a JWE under another key.
-    try testing.expectError(error.WrongForm, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, signed.written(), encrypted, both, .{}));
-    try testing.expectError(error.InvalidSignature, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, sealed, encrypted, both, .{}));
+    try expect.failure(error.WrongForm, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, signed.written(), encrypted, both, .{}));
+    try expect.failure(error.InvalidSignature, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, sealed, encrypted, both, .{}));
     const other: [32]u8 = @splat(0x11);
     const elsewhere = [_]clearance.jwe.Recipient{.{ .alg = .a256kw, .key = .{ .key = clearance.Key.hmac(&other) } }};
     // The plain read refuses an encrypted answer by its form: it is
     // `readEncryptedResponse`'s.
-    try testing.expectError(error.WrongForm, readResponse(Standard, a, 200, "application/jwt", &.{}, sealed, both, .{}));
-    try testing.expectError(error.InvalidEncryption, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, try seal(a, signed.written(), "JWT", &elsewhere), encrypted, both, .{}));
+    try expect.failure(error.WrongForm, readResponse(Standard, a, 200, "application/jwt", &.{}, sealed, both, .{}));
+    try expect.failure(error.InvalidEncryption, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, try seal(a, signed.written(), "JWT", &elsewhere), encrypted, both, .{}));
 }

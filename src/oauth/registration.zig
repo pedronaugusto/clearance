@@ -190,6 +190,7 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 test "RFC 7591 §3.1's request is written without its nulls" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -209,7 +210,7 @@ test "a client ID metadata document carries its own URL" {
     defer out.deinit();
     try writeDocument(&out.writer, "https://app.example/client.json", .{ .client_name = "App", .redirect_uris = &.{"http://127.0.0.1/cb"}, .token_endpoint_auth_method = "none" });
     try testing.expectEqualStrings("{\"redirect_uris\":[\"http://127.0.0.1/cb\"],\"token_endpoint_auth_method\":\"none\",\"client_name\":\"App\",\"client_id\":\"https://app.example/client.json\"}", out.written());
-    try testing.expectError(error.InvalidClientId, writeDocument(&out.writer, "http://app.example/client.json", .{}));
+    try expect.failure(error.InvalidClientId, writeDocument(&out.writer, "http://app.example/client.json", .{}));
 }
 
 test "an application type is written by its name" {
@@ -231,17 +232,17 @@ test "RFC 7591 §3.2.1's response is read, the secret owned" {
     const r = &response.registered;
     try testing.expectEqualStrings("s6BhdRkqt3", r.client_id);
     try testing.expectEqualStrings("cf136dc3c1fc93f31185e5885805d", r.client_secret.?);
-    try testing.expectEqual(@as(?i64, 2893276800), r.client_secret_expires_at);
+    try expect.equal(@as(?i64, 2893276800), r.client_secret_expires_at);
     try testing.expectEqualStrings("client_secret_basic", r.token_endpoint_auth_method.?);
-    try testing.expectEqual(@as(usize, 2), r.grant_types.?.len);
+    try expect.equal(@as(usize, 2), r.grant_types.?.len);
 
     // A secret whose expiry the server leaves out is read, its expiry null.
     var unstated = try readResponse(testing.allocator, 201, "{\"client_id\":\"a\",\"client_secret\":\"b\"}", .{});
     defer unstated.registered.deinit();
     try testing.expectEqualStrings("b", unstated.registered.client_secret.?);
-    try testing.expectEqual(@as(?i64, null), unstated.registered.client_secret_expires_at);
-    try testing.expectError(error.InvalidResponse, readResponse(testing.allocator, 201, "{\"client_secret\":\"b\"}", .{}));
+    try expect.equal(@as(?i64, null), unstated.registered.client_secret_expires_at);
+    try expect.failure(error.InvalidResponse, readResponse(testing.allocator, 201, "{\"client_secret\":\"b\"}", .{}));
     const refused = try readResponse(testing.allocator, 400, "{\"error\":\"invalid_redirect_uri\",\"error_description\":\"no\"}", .{});
-    try testing.expectEqual(errors.Code.invalid_redirect_uri, refused.refused.code);
-    try testing.expectError(error.UnexpectedStatus, readResponse(testing.allocator, 404, "", .{}));
+    try expect.equal(errors.Code.invalid_redirect_uri, refused.refused.code);
+    try expect.failure(error.UnexpectedStatus, readResponse(testing.allocator, 404, "", .{}));
 }

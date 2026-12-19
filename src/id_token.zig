@@ -208,6 +208,7 @@ pub fn accessTokenHash(alg: Algorithm, value: []const u8, out: *[43]u8) []const 
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const secret: [32]u8 = @splat(0x24);
 const test_keys = [_]Key{Key.hmac(&secret)};
 const test_now: std.Io.Timestamp = aegis.units.Instant(.real, .second, i64).fromRaw(1_700_000_000).toTimestamp();
@@ -223,7 +224,7 @@ fn expectRefused(err: anyerror, claims: []const u8, typ: ?[]const u8, e: Expecte
     defer out.deinit();
     try idToken(&out, claims, typ);
     var scratch: [4096]u8 = undefined;
-    try testing.expectError(err, verify(void, out.written(), &test_keys, e, test_now, &scratch));
+    try expect.failure(err, verify(void, out.written(), &test_keys, e, test_now, &scratch));
 }
 
 const good = "{\"iss\":\"https://op.example\",\"sub\":\"248289761001\",\"aud\":\"app\",\"nonce\":\"n-0S6_WzA2Mj\",\"exp\":1700000600,\"iat\":1699999990,\"auth_time\":1699999000,\"email\":\"j@example.com\"}";
@@ -236,7 +237,7 @@ test "an ID token passes each check of OpenID Connect Core 3.1.3.7, its claims r
     const v = try verify(struct { email: []const u8 }, out.written(), &test_keys, test_expected, test_now, &scratch);
     try testing.expectEqualStrings("248289761001", v.registered.sub.?);
     try testing.expectEqualStrings("j@example.com", v.claims.email);
-    try testing.expectEqual(@as(?i64, 1699999000), v.id.auth_time);
+    try expect.equal(@as(?i64, 1699999000), v.id.auth_time);
     try idToken(&out, good, "JWT");
     _ = try verify(void, out.written(), &test_keys, test_expected, test_now, &scratch);
 }
@@ -300,31 +301,31 @@ test "an encrypted ID token (Core §10.2) is decrypted, then verified; a signed 
         try testing.expectEqualStrings("j@example.com", v.claims.email);
     }
     // A signed token alone, when encryption was registered: no downgrade.
-    try testing.expectError(error.NotEncrypted, verifyNested(void, testing.io, signed.written(), decryption, &test_keys, test_expected, test_now, &scratch));
+    try expect.failure(error.NotEncrypted, verifyNested(void, testing.io, signed.written(), decryption, &test_keys, test_expected, test_now, &scratch));
     // Content of another type.
     var other: std.Io.Writer.Allocating = .init(testing.allocator);
     defer other.deinit();
     try jwe.encrypt(testing.allocator, testing.io, &other.writer, .{ .enc = .a128cbc_hs256, .cty = "json" }, signed.written(), &.{.{ .alg = .a128kw, .key = .{ .key = Key.hmac(&kek) } }}, .compact, .{});
-    try testing.expectError(error.WrongType, verifyNested(void, testing.io, other.written(), decryption, &test_keys, test_expected, test_now, &scratch));
+    try expect.failure(error.WrongType, verifyNested(void, testing.io, other.written(), decryption, &test_keys, test_expected, test_now, &scratch));
     // Encrypted content that is no signed JWT (a bare claims set) is refused
     // as a malformed JWS: anyone holding the client's public key can encrypt
     // to it, so the signature is what names the issuer.
     var bare: std.Io.Writer.Allocating = .init(testing.allocator);
     defer bare.deinit();
     try jwe.encrypt(testing.allocator, testing.io, &bare.writer, .{ .enc = .a128cbc_hs256 }, good, &.{.{ .alg = .a128kw, .key = .{ .key = Key.hmac(&kek) } }}, .compact, .{});
-    try testing.expectError(error.Malformed, verifyNested(void, testing.io, bare.written(), decryption, &test_keys, test_expected, test_now, &scratch));
+    try expect.failure(error.Malformed, verifyNested(void, testing.io, bare.written(), decryption, &test_keys, test_expected, test_now, &scratch));
     // Under another key, or an algorithm off the allowlist.
     const wrong: [16]u8 = @splat(0x11);
     var wrong_key = decryption;
     wrong_key.keys = &.{.{ .material = .{ .secret = &wrong } }};
-    try testing.expectError(error.DecryptionFailed, verifyNested(void, testing.io, other.written(), wrong_key, &test_keys, test_expected, test_now, &scratch));
+    try expect.failure(error.DecryptionFailed, verifyNested(void, testing.io, other.written(), wrong_key, &test_keys, test_expected, test_now, &scratch));
     var narrow = decryption;
     narrow.options.encryptions = &.{.a256gcm};
-    try testing.expectError(error.AlgorithmNotAllowed, verifyNested(void, testing.io, other.written(), narrow, &test_keys, test_expected, test_now, &scratch));
+    try expect.failure(error.AlgorithmNotAllowed, verifyNested(void, testing.io, other.written(), narrow, &test_keys, test_expected, test_now, &scratch));
     // `verify` refuses an encrypted token by name: it is `verifyNested`'s.
     var diagnostics: jws.Diagnostics = .{};
     var told = test_expected;
     told.diagnostics = &diagnostics;
-    try testing.expectError(error.Encrypted, verify(void, other.written(), &test_keys, told, test_now, &scratch));
-    try testing.expectEqual(jws.Check.shape, diagnostics.check);
+    try expect.failure(error.Encrypted, verify(void, other.written(), &test_keys, told, test_now, &scratch));
+    try expect.equal(jws.Check.shape, diagnostics.check);
 }

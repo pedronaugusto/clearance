@@ -179,6 +179,7 @@ pub fn hasScopes(scope: ?[]const u8, needed: []const []const u8) bool {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const secret: [32]u8 = @splat(0x68);
 const test_keys = [_]Key{Key.hmac(&secret)};
 const test_now: std.Io.Timestamp = aegis.units.Instant(.real, .second, i64).fromRaw(1_700_000_000).toTimestamp();
@@ -199,12 +200,12 @@ const good = "{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\"
 test "RFC 9068 4: an access token passes, typed, for this resource, its claims present" {
     try check(good, "at+jwt");
     try check(good, "application/at+jwt");
-    try testing.expectError(error.WrongType, check(good, "JWT"));
-    try testing.expectError(error.WrongType, check(good, null));
-    try testing.expectError(error.WrongAudience, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/other\",\"sub\":\"u1\",\"client_id\":\"app\",\"exp\":1700000600,\"iat\":1699999990,\"jti\":\"j1\"}", "at+jwt"));
-    try testing.expectError(error.MissingClaim, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\",\"sub\":\"u1\",\"exp\":1700000600,\"iat\":1699999990,\"jti\":\"j1\"}", "at+jwt"));
-    try testing.expectError(error.MissingClaim, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\",\"sub\":\"u1\",\"client_id\":\"app\",\"exp\":1700000600,\"iat\":1699999990}", "at+jwt"));
-    try testing.expectError(error.BoundToken, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\",\"sub\":\"u1\",\"client_id\":\"app\",\"exp\":1700000600,\"iat\":1699999990,\"jti\":\"j1\",\"cnf\":{\"jkt\":\"x\"}}", "at+jwt"));
+    try expect.failure(error.WrongType, check(good, "JWT"));
+    try expect.failure(error.WrongType, check(good, null));
+    try expect.failure(error.WrongAudience, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/other\",\"sub\":\"u1\",\"client_id\":\"app\",\"exp\":1700000600,\"iat\":1699999990,\"jti\":\"j1\"}", "at+jwt"));
+    try expect.failure(error.MissingClaim, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\",\"sub\":\"u1\",\"exp\":1700000600,\"iat\":1699999990,\"jti\":\"j1\"}", "at+jwt"));
+    try expect.failure(error.MissingClaim, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\",\"sub\":\"u1\",\"client_id\":\"app\",\"exp\":1700000600,\"iat\":1699999990}", "at+jwt"));
+    try expect.failure(error.BoundToken, check("{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\",\"sub\":\"u1\",\"client_id\":\"app\",\"exp\":1700000600,\"iat\":1699999990,\"jti\":\"j1\",\"cnf\":{\"jkt\":\"x\"}}", "at+jwt"));
 }
 
 fn checkBound(claims: []const u8, binding: Binding) anyerror!void {
@@ -239,17 +240,17 @@ test "a bound token passes only with the binding the request proved" {
     // client only (RFC 8705 §3 binds only what `cnf` names).
     try checkBound(head ++ "}", .{ .mtls = certificate_hash });
     // Sent as a bearer token, bound elsewhere, or not bound at all.
-    try testing.expectError(error.BoundToken, checkBound(dpop_bound, .{}));
-    try testing.expectError(error.BoundToken, checkBound(mtls_bound, .{}));
-    try testing.expectError(error.WrongBinding, checkBound(dpop_bound, .{ .dpop = certificate_hash }));
-    try testing.expectError(error.BoundToken, checkBound(dpop_bound, .{ .mtls = thumbprint }));
-    try testing.expectError(error.WrongBinding, checkBound(mtls_bound, .{ .mtls = thumbprint }));
-    try testing.expectError(error.WrongBinding, checkBound(mtls_bound, .{ .dpop = thumbprint }));
+    try expect.failure(error.BoundToken, checkBound(dpop_bound, .{}));
+    try expect.failure(error.BoundToken, checkBound(mtls_bound, .{}));
+    try expect.failure(error.WrongBinding, checkBound(dpop_bound, .{ .dpop = certificate_hash }));
+    try expect.failure(error.BoundToken, checkBound(dpop_bound, .{ .mtls = thumbprint }));
+    try expect.failure(error.WrongBinding, checkBound(mtls_bound, .{ .mtls = thumbprint }));
+    try expect.failure(error.WrongBinding, checkBound(mtls_bound, .{ .dpop = thumbprint }));
     // A DPoP proof with an unbound token (RFC 9449 §7.1), and a `cnf` of a
     // method clearance cannot check.
-    try testing.expectError(error.WrongBinding, checkBound(head ++ "}", .{ .dpop = thumbprint }));
-    try testing.expectError(error.BoundToken, checkBound(head ++ ",\"cnf\":{\"jwk\":{}}}", .{ .mtls = certificate_hash }));
-    try testing.expectError(error.InvalidClaims, checkBound(head ++ ",\"cnf\":7}", .{ .dpop = thumbprint }));
+    try expect.failure(error.WrongBinding, checkBound(head ++ "}", .{ .dpop = thumbprint }));
+    try expect.failure(error.BoundToken, checkBound(head ++ ",\"cnf\":{\"jwk\":{}}}", .{ .mtls = certificate_hash }));
+    try expect.failure(error.InvalidClaims, checkBound(head ++ ",\"cnf\":7}", .{ .dpop = thumbprint }));
 }
 
 test "scopes are checked word by word" {

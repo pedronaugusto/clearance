@@ -10,6 +10,7 @@ const cloak = @import("cloak");
 
 const gpa = std.testing.allocator;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const cookbook_payload = "It\xe2\x80\x99s a dangerous business, Frodo, going out your door. You step onto the road, and if you don't keep your feet, there\xe2\x80\x99s no knowing where you might be swept off to.";
 
@@ -56,7 +57,7 @@ test "RFC 7520 4.4: HS256 in both JSON serializations verifies, and is written b
         const verified = try jws.verifyJson(document, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch);
         try testing.expectEqualStrings(cookbook_payload, verified.payload);
         try testing.expectEqualStrings("018c0ae5-4d9b-471b-bfd6-eef314bc7037", verified.header.kid.?);
-        try testing.expectEqual(@as(usize, 0), verified.index);
+        try expect.equal(@as(usize, 0), verified.index);
     }
     const header: jws.SignHeader = .{ .kid = "018c0ae5-4d9b-471b-bfd6-eef314bc7037" };
     var out: std.Io.Writer.Allocating = .init(gpa);
@@ -86,13 +87,13 @@ test "signatures selects the general syntax, whose top-level signature, protecte
         const verified = try jws.verifyJson(document, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch);
         try testing.expectEqualStrings(cookbook_payload, verified.payload);
         try testing.expectEqualStrings("018c0ae5-4d9b-471b-bfd6-eef314bc7037", verified.header.kid.?);
-        try testing.expectEqual(@as(usize, 0), verified.index);
+        try expect.equal(@as(usize, 0), verified.index);
     }
     // Without `signatures` the document is flattened, and those members are its signature's.
     const flat = "{\"payload\":\"cA\",\"protected\":\"eyJhbGciOiJIUzI1NiJ9\",\"signature\":7}";
     const scratch = try gpa.alloc(u8, jws.scratchLengthJson(flat.len, 0));
     defer gpa.free(scratch);
-    try testing.expectError(error.Malformed, jws.verifyJson(flat, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+    try expect.failure(error.Malformed, jws.verifyJson(flat, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
 }
 
 test "RFC 7520 4.5: a detached payload, compact and JSON, verifies with the payload given and is written byte for byte" {
@@ -104,9 +105,9 @@ test "RFC 7520 4.5: a detached payload, compact and JSON, verifies with the payl
     try testing.expectEqualStrings(cookbook_payload, (try jws.verify(v.compact.?, v.set.keys, options, scratch)).payload);
     for ([_][]const u8{ v.json.?, v.json_flat.? }) |document| _ = try jws.verifyJson(document, v.set.keys, options, scratch);
     // Without the payload it is not a token; another payload is not this one's.
-    try testing.expectError(error.InvalidSignature, jws.verify(v.compact.?, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
-    try testing.expectError(error.InvalidSignature, jws.verify(v.compact.?, v.set.keys, .{ .algorithms = &.{.hs256}, .detached_payload = "another" }, scratch));
-    try testing.expectError(error.Malformed, jws.verifyJson(v.json_flat.?, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+    try expect.failure(error.InvalidSignature, jws.verify(v.compact.?, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+    try expect.failure(error.InvalidSignature, jws.verify(v.compact.?, v.set.keys, .{ .algorithms = &.{.hs256}, .detached_payload = "another" }, scratch));
+    try expect.failure(error.Malformed, jws.verifyJson(v.json_flat.?, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     const header: jws.SignHeader = .{ .kid = "018c0ae5-4d9b-471b-bfd6-eef314bc7037" };
@@ -142,7 +143,7 @@ test "RFC 7520 4.7: alg in the unprotected header alone is refused, by decision"
     // The cookbook's own valid example: an unprotected `alg` could be
     // changed in flight, so clearance never verifies one (panva jose agrees).
     for ([_][]const u8{ v.json.?, v.json_flat.? }) |document| {
-        try testing.expectError(error.InvalidHeader, jws.verifyJson(document, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+        try expect.failure(error.InvalidHeader, jws.verifyJson(document, v.set.keys, .{ .algorithms = &.{.hs256} }, scratch));
     }
 }
 
@@ -163,10 +164,10 @@ test "RFC 7520 4.8: three signatures, each verified by its own key, the one with
         defer set.deinit();
         const options: jws.Options = .{ .algorithms = &.{ .rs256, .hs256, .es256 } };
         switch (i) {
-            0 => try testing.expectEqual(@as(usize, 0), (try jws.verifyJson(document, set.keys, options, scratch)).index),
+            0 => try expect.equal(@as(usize, 0), (try jws.verifyJson(document, set.keys, options, scratch)).index),
             // The ES512 signature names its alg in the unprotected header.
-            1 => try testing.expectError(error.InvalidHeader, jws.verifyJson(document, set.keys, options, scratch)),
-            else => try testing.expectEqual(@as(usize, 2), (try jws.verifyJson(document, set.keys, options, scratch)).index),
+            1 => try expect.failure(error.InvalidHeader, jws.verifyJson(document, set.keys, options, scratch)),
+            else => try expect.equal(@as(usize, 2), (try jws.verifyJson(document, set.keys, options, scratch)).index),
         }
     }
 }
@@ -191,8 +192,8 @@ test "RFC 7797 4: the unencoded payload $.02, detached in the compact form, inli
     defer gpa.free(json_scratch);
     try testing.expectEqualStrings("$.02", (try jws.verifyJson(flat, set.keys, .{ .algorithms = &.{.hs256}, .unencoded = true }, json_scratch)).payload);
     // A caller not expecting RFC 7797 refuses it (§7).
-    try testing.expectError(error.UnsupportedCritical, jws.verify(compact, set.keys, .{ .algorithms = &.{.hs256}, .detached_payload = "$.02" }, &scratch));
-    try testing.expectError(error.UnsupportedCritical, jws.verifyJson(flat, set.keys, .{ .algorithms = &.{.hs256} }, json_scratch));
+    try expect.failure(error.UnsupportedCritical, jws.verify(compact, set.keys, .{ .algorithms = &.{.hs256}, .detached_payload = "$.02" }, &scratch));
+    try expect.failure(error.UnsupportedCritical, jws.verifyJson(flat, set.keys, .{ .algorithms = &.{.hs256} }, json_scratch));
 
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
@@ -202,7 +203,7 @@ test "RFC 7797 4: the unencoded payload $.02, detached in the compact form, inli
     try jws.signJson(gpa, testing.io, &out.writer, .flattened, "$.02", &.{.{ .signer = signer, .header = .{ .b64 = false } }}, .{});
     try testing.expectEqualStrings(flat, out.written());
     // In the compact form the payload's dot would end it.
-    try testing.expectError(error.InvalidPayload, jws.sign(gpa, testing.io, &out.writer, .{ .b64 = false }, "$.02", signer));
+    try expect.failure(error.InvalidPayload, jws.sign(gpa, testing.io, &out.writer, .{ .b64 = false }, "$.02", signer));
 }
 
 /// A flattened document of `protected` (JSON) and `header`, HS256-signed
@@ -248,21 +249,21 @@ test "headers RFC 7515 and 7797 forbid are refused, whatever the signature" {
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
         try signedDocument(case.protected, case.unprotected, "payload", &out, secret);
-        try testing.expectError(case.err, jws.verifyJson(out.written(), set.keys, .{ .algorithms = &.{.hs256}, .unencoded = true }, scratch));
+        try expect.failure(case.err, jws.verifyJson(out.written(), set.keys, .{ .algorithms = &.{.hs256}, .unencoded = true }, scratch));
     }
     // The control: the same document verifies when nothing is wrong.
     var good: std.Io.Writer.Allocating = .init(gpa);
     defer good.deinit();
     try signedDocument("{\"alg\":\"HS256\"}", "{\"kid\":\"x\",\"x-note\":1}", "payload", &good, secret);
     // A key without the kid the unprotected header names is not chosen.
-    try testing.expectError(error.NoKey, jws.verifyJson(good.written(), set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+    try expect.failure(error.NoKey, jws.verifyJson(good.written(), set.keys, .{ .algorithms = &.{.hs256} }, scratch));
     const shapes = [_][]const u8{
         "{\"payload\":\"cA\",\"signatures\":[],\"x\":1}",
         "{\"payload\":\"cA\"}",
         "[]",
         "{\"payload\":\"cA\",\"protected\":\"eyJhbGciOiJIUzI1NiJ9\",\"signature\":\"AA\",\"payload\":\"cB\"}",
     };
-    for (shapes) |text| try testing.expectError(error.Malformed, jws.verifyJson(text, set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+    for (shapes) |text| try expect.failure(error.Malformed, jws.verifyJson(text, set.keys, .{ .algorithms = &.{.hs256} }, scratch));
 }
 
 test "an ACME request: jwk, nonce and url protected, read back from the verified header" {
@@ -288,7 +289,7 @@ test "an ACME request: jwk, nonce and url protected, read back from the verified
     try testing.expectEqualStrings("https://example.com/acme/new-account", acme.url);
     try testing.expect(verified.header.jwk != null);
     // A member clearance writes itself, or one twice, is refused.
-    try testing.expectError(error.InvalidHeader, jws.signJson(gpa, testing.io, &out.writer, .flattened, "x", &.{.{ .signer = .{ .private = .{ .alg = .eddsa, .key = private } }, .header = .{ .extra = &.{.{ .name = "alg", .value = .{ .string = "none" } }} } }}, .{}));
-    try testing.expectError(error.InvalidHeader, jws.signJson(gpa, testing.io, &out.writer, .flattened, "x", &.{.{ .signer = .{ .private = .{ .alg = .eddsa, .key = private } }, .header = .{ .extra = &.{ .{ .name = "n", .value = .{ .raw = "1" } }, .{ .name = "n", .value = .{ .raw = "2" } } } } }}, .{}));
-    try testing.expectError(error.InvalidHeader, jws.signJson(gpa, testing.io, &out.writer, .flattened, "x", &.{.{ .signer = .{ .private = .{ .alg = .eddsa, .key = private } }, .header = .{ .extra = &.{.{ .name = "n", .value = .{ .raw = "{" } }} } }}, .{}));
+    try expect.failure(error.InvalidHeader, jws.signJson(gpa, testing.io, &out.writer, .flattened, "x", &.{.{ .signer = .{ .private = .{ .alg = .eddsa, .key = private } }, .header = .{ .extra = &.{.{ .name = "alg", .value = .{ .string = "none" } }} } }}, .{}));
+    try expect.failure(error.InvalidHeader, jws.signJson(gpa, testing.io, &out.writer, .flattened, "x", &.{.{ .signer = .{ .private = .{ .alg = .eddsa, .key = private } }, .header = .{ .extra = &.{ .{ .name = "n", .value = .{ .raw = "1" } }, .{ .name = "n", .value = .{ .raw = "2" } } } } }}, .{}));
+    try expect.failure(error.InvalidHeader, jws.signJson(gpa, testing.io, &out.writer, .flattened, "x", &.{.{ .signer = .{ .private = .{ .alg = .eddsa, .key = private } }, .header = .{ .extra = &.{.{ .name = "n", .value = .{ .raw = "{" } }} } }}, .{}));
 }

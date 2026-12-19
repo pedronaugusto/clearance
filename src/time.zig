@@ -1,6 +1,7 @@
 //! JOSE's time: a NumericDate (RFC 7519 section 2), whole seconds since the Unix epoch, read from a
 //! timestamp of the real clock.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const aegis = @import("aegis");
 
 /// A NumericDate as aegis holds it: an instant of the real clock in whole seconds.
@@ -18,7 +19,7 @@ pub fn unixSeconds(at: std.Io.Timestamp) i64 {
 }
 
 test "a timestamp's NumericDate is its second, rounded down" {
-    try std.testing.expectEqual(@as(i64, 1_700_000_000), unixSeconds(.fromNanoseconds(1_700_000_000_999_999_999)));
-    try std.testing.expectEqual(@as(i64, -1), unixSeconds(.fromNanoseconds(-1)));
-    try std.testing.expectEqual(std.math.maxInt(i64), unixSeconds(.fromNanoseconds(std.math.maxInt(i96))));
+    try expect.equal(@as(i64, 1_700_000_000), unixSeconds(.fromNanoseconds(1_700_000_000_999_999_999)));
+    try expect.equal(@as(i64, -1), unixSeconds(.fromNanoseconds(-1)));
+    try expect.equal(std.math.maxInt(i64), unixSeconds(.fromNanoseconds(std.math.maxInt(i96))));
 }

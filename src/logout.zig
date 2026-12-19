@@ -125,6 +125,7 @@ pub fn verifyToken(io: std.Io, token: []const u8, keys: []const Key, expected: E
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const secret: [32]u8 = @splat(0x4c);
 const test_keys = [_]Key{Key.hmac(&secret)};
 const test_now: std.Io.Timestamp = aegis.units.Instant(.real, .second, i64).fromRaw(1_471_566_200).toTimestamp();
@@ -152,7 +153,7 @@ test "§2.4's logout token is verified once: its user and session named" {
     const v = try verifyToken(testing.io, token, &test_keys, expected, test_now, &scratch);
     try testing.expectEqualStrings("248289761001", v.sub.?);
     try testing.expectEqualStrings("08a5019c-17e1-4977-8f42-65a12843ea02", v.sid.?);
-    try testing.expectError(error.Replayed, verifyToken(testing.io, token, &test_keys, expected, test_now, &scratch));
+    try expect.failure(error.Replayed, verifyToken(testing.io, token, &test_keys, expected, test_now, &scratch));
     // Untyped, and typed `JWT` as older providers write it.
     for ([_]?[]const u8{ null, "JWT" }) |typ| {
         const other = try signed(gpa, typ, example);
@@ -177,7 +178,7 @@ test "a replay set's cancel is the verification's cancel, not a full set" {
     var expected = test_expected;
     expected.replay = &replay.replay;
     var scratch: [2048]u8 = undefined;
-    try testing.expectError(error.Canceled, verifyToken(testing.io, token, &test_keys, expected, test_now, &scratch));
+    try expect.failure(error.Canceled, verifyToken(testing.io, token, &test_keys, expected, test_now, &scratch));
 }
 
 test "a token that is not a logout token, or not for this client, is refused" {
@@ -200,11 +201,11 @@ test "a token that is not a logout token, or not for this client, is refused" {
     for (cases) |case| {
         const token = try signed(gpa, case.typ, case.claims);
         defer gpa.free(token);
-        try testing.expectError(case.err, verifyToken(testing.io, token, &test_keys, test_expected, test_now, &scratch));
+        try expect.failure(case.err, verifyToken(testing.io, token, &test_keys, test_expected, test_now, &scratch));
     }
     // `sid` alone names a session.
     const sid_only = try signed(gpa, null, head ++ ",\"sid\":\"s\",\"events\":{\"" ++ event ++ "\":{}}}");
     defer gpa.free(sid_only);
     const v = try verifyToken(testing.io, sid_only, &test_keys, test_expected, test_now, &scratch);
-    try testing.expectEqual(@as(?[]const u8, null), v.sub);
+    try expect.equal(@as(?[]const u8, null), v.sub);
 }
