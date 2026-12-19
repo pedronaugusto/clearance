@@ -21,27 +21,27 @@
         },
 
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand#163fb149437a6503855e782e047888e4e08ad7d2",
-            .hash = "strand-0.15.0-8LNWVihxJwDfnyiFW2IAopol-E-zGg8WgTkod0NIyxDN",
+            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.0#365a9ad7fcb81ef904dc4be2d8e84e3b69bc6766",
+            .hash = "strand-0.16.0-8LNWVkFxJwAp0syZC7LcgCimDTBisxYJ5K2rTmOe0WQp",
         },
         .cloak = .{
-            .url = "git+https://github.com/pedronaugusto/cloak#93a134af37649d9d703870f7d58fc0cb3ddad76a",
-            .hash = "cloak-0.24.0-9onwcQ4PgAASpxvC6o_MbfepJbcML7kO5yI_6teDUsQl",
+            .url = "git+https://github.com/pedronaugusto/cloak#82524cbd5c739a356d0da360e4e9f36d2b8accc6",
+            .hash = "cloak-0.24.0-9onwcePafwBMUYL3suIBjsiKutzB3krp6A_BkkH88EYZ",
         },
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink#ffa77a70e0e423664e71793564f5cab7a66fbe26",
-            .hash = "uplink-0.10.3-0eVSJlFCHwBFnzeBYlaW8_FSQMT0kogzWm5G_0GwyOXp",
+            .url = "git+https://github.com/pedronaugusto/uplink#aab3699d4ee459a4fbcebb273a48e4d96c995311",
+            .hash = "uplink-0.10.3-0eVSJk81HwD2JzIa6KYcF7EXnN-4tFbVUNQw6tMZ0GwJ",
             .lazy = true,
         },
     },
     .dev_dependencies = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#f77974d100d06ca6fd0491460e7d68d7642e3832",
-            .hash = "preflight-0.20.0-LX1ZwqA4MwCm2kosZxBivbKlmSZMSodubrzL8J4Yj1_t",
+            .url = "git+https://github.com/pedronaugusto/preflight#ba1043e897361675c8c4af20c4ac2c53ec2f5689",
+            .hash = "preflight-0.20.0-LX1ZwlvWNQCLLbkoJXSmnwnUX-Bje1lKbCRRHNg0OMPJ",
         },
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#5d278e3ebc36e63bce8042f5a5ae251bdd2fec11",
-            .hash = "shakedown-0.8.0-BR8U40gSHQDdBB4ICK-qnoQ_icweKfeUSnOi8NnzRueh",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.0#b92eb37a348af71e193068369c13ad9ff45f7d5f",
+            .hash = "shakedown-0.8.0-BR8U402uHQCxCM_tR_VVDF3Ub8vARHbSZtM_MGNyRZG4",
         },
     },
 }

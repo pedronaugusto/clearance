@@ -800,9 +800,10 @@ const Draw = struct {
 /// The curves an ECDH-ES recipient's key can be on.
 const Agreement = enum { p256, p384, p521, x25519 };
 
-/// Test seam: `encrypt` drawing from `script`.
-pub fn encryptScripted(gpa: std.mem.Allocator, script: *[]const u8, out: *Writer, header: EncryptHeader, plaintext: []const u8, recipients: []const Recipient, form: Serialization, options: EncryptOptions) EncryptError!void {
-    if (!@import("builtin").is_test) @compileError("scripted randomness is a test seam");
+/// Test seam: `encrypt` drawing from `script`. A build that is not a test is refused it by name.
+pub const encryptScripted = if (@import("builtin").is_test) encryptScriptedImpl else @compileError("scripted randomness is a test seam");
+
+fn encryptScriptedImpl(gpa: std.mem.Allocator, script: *[]const u8, out: *Writer, header: EncryptHeader, plaintext: []const u8, recipients: []const Recipient, form: Serialization, options: EncryptOptions) EncryptError!void {
     return encryptDrawn(gpa, .{ .script = script }, out, header, plaintext, recipients, form, options);
 }
 
