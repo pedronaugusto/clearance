@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
 ### Breaking
 
 - `oauth.fetch.Error` (`fetch.Error`) has `ConcurrencyUnavailable`, and so does every error set built on it: `oauth.fetch.get` and `oauth.fetch.postJson` return it, and `oauth.DiscoverError`, `oauth.RegisterError`, `oauth.RemoteKeySet.FetchError`, `oauth.RemoteKeySet.LeaseError` (what `oauth.RemoteKeySet.lease` returns), `oauth.Introspector.Error` and the flows' errors carry it: an exchange whose timeout the `Io` has no task to keep is refused by uplink before it connects, and the refusal is passed on by name, where it would have been read as `ConnectionFailed`. uplink is pinned at its main, 8ad9482, which refuses such an exchange.
