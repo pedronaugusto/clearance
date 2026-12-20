@@ -1,4 +1,5 @@
 {
+  "site": {"description": "OAuth 2.1 and JOSE (JWT, JWS, JWK) for Zig", "category": "networking", "license": "MIT"},
   "policy": "family",
   "sources": [
     "src"
