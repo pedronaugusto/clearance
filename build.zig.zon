@@ -25,8 +25,8 @@
             .hash = "strand-0.16.0-8LNWVkFxJwAp0syZC7LcgCimDTBisxYJ5K2rTmOe0WQp",
         },
         .cloak = .{
-            .url = "git+https://github.com/pedronaugusto/cloak#82524cbd5c739a356d0da360e4e9f36d2b8accc6",
-            .hash = "cloak-0.24.0-9onwcePafwBMUYL3suIBjsiKutzB3krp6A_BkkH88EYZ",
+            .url = "git+https://github.com/pedronaugusto/cloak?ref=v0.25.0#d04ef420ff0208ab64782a0f86ed0c9fbcccb5f9",
+            .hash = "cloak-0.25.0-9onwcQjbfwBQzP2LoWy8zrSQhtvU2hwYlW-GxZ-nyFiY",
         },
         .uplink = .{
             .url = "git+https://github.com/pedronaugusto/uplink#aab3699d4ee459a4fbcebb273a48e4d96c995311",
@@ -36,8 +36,8 @@
     },
     .dev_dependencies = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#ba1043e897361675c8c4af20c4ac2c53ec2f5689",
-            .hash = "preflight-0.20.0-LX1ZwlvWNQCLLbkoJXSmnwnUX-Bje1lKbCRRHNg0OMPJ",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.20.1#08311e4807f475150ccae20bfb3a843fdec4ad52",
+            .hash = "preflight-0.20.1-LX1Zwuf2NQAaqZEgXov7w-1QPMK8heO00_hWIYrfiqnl",
         },
         .shakedown = .{
             .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.0#b92eb37a348af71e193068369c13ad9ff45f7d5f",
