@@ -29,8 +29,8 @@
             .hash = "cloak-0.25.0-9onwcQjbfwBQzP2LoWy8zrSQhtvU2hwYlW-GxZ-nyFiY",
         },
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink#aab3699d4ee459a4fbcebb273a48e4d96c995311",
-            .hash = "uplink-0.10.3-0eVSJk81HwD2JzIa6KYcF7EXnN-4tFbVUNQw6tMZ0GwJ",
+            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.11.0#16feda57e0a54c621788a3cfcd28a4e5df3340a5",
+            .hash = "uplink-0.11.0-0eVSJmk1HwDCA4UQrmqK14f0PH4Bop4uhI4yIuqa6jc3",
             .lazy = true,
         },
     },
