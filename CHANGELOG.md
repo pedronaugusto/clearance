@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Breaking
 
 - `oauth.RemoteKeySet.Snapshot.fresh_until` and `oauth.RemoteKeySet.Snapshot.usable_until` are `clearance.time.Uptime`, seconds on the clock nobody sets (`.boot`), not an `i64` of seconds since the epoch: compare them with `clearance.time.uptime(io)`.
