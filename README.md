@@ -159,7 +159,7 @@ user's token at an enterprise's identity provider for an ID-JAG, and
 - **Remote key sets that a rotation or a flood cannot break.** A set is kept
   for its answer's `max-age` (clamped to 5 minutes..24 hours), fetched again
   for an unknown `kid` at most once a minute, by one task while the others
-  wait, and kept through a failing key server for a grace. Keys are leased:
+  use the set held, and kept through a failing key server for a grace. Keys are leased:
   a fetch never frees keys a verification holds.
 - **An ID-JAG holds to what was asked.** The identity provider's assertion
   must name that provider, the authorization server as its sole audience,

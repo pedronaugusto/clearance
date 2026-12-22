@@ -1,10 +1,12 @@
 //! A JWK set kept from a `jwks_uri`: fetched when first asked for, kept for
 //! as long as its answer's caching allows (clamped to a range), fetched again
 //! when a token names a key it lacks, at most once per cooldown, and by one
-//! task at a time while every other asking waits for that fetch. A failed
-//! fetch keeps the old set for a grace past its expiry, so a key server's
-//! outage costs no tokens while the grace lasts, and a flood of unknown
-//! `kid`s costs one fetch per cooldown.
+//! task at a time. While it fetches, the old set serves every other asking
+//! for a grace past its expiry; one with no set to use, or with a key the
+//! set lacks, waits for that fetch. A failed fetch keeps the old set for the
+//! same grace, so a key server that fails or never answers costs no tokens
+//! while it lasts, and a flood of unknown `kid`s costs one fetch per
+//! cooldown.
 //!
 //! The keys are handed out as a `Lease` on the set as it was: a fetch
 //! replaces the set, and the old one is freed when its last lease is
@@ -40,10 +42,13 @@ pub const Options = struct {
     /// The least time between two fetches: what an unknown `kid`, or a
     /// failing key server, costs at most.
     cooldown: Duration = .literal("60s"),
-    /// How long past its expiry a set is still used while fetches fail
-    /// (.NET's last known good). Zero refuses every token once the set has
-    /// expired and its key server does not answer.
+    /// How long past its expiry a set is still used while it is fetched
+    /// again and while fetches fail (.NET's last known good). Zero refuses
+    /// every token once the set has expired and its key server does not
+    /// answer.
     stale_if_error: Duration = .literal("1h"),
+    /// With no timeout here nor on the client, a key server that never
+    /// answers holds the one task that fetches until its cancel.
     fetch: fetch.Options = .{},
 };
 
@@ -155,6 +160,8 @@ pub fn lease(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, want: Want) (Le
             if (!stale and (want == .current or waited)) return take(held.?);
             if (waited) return usableOr(state, now);
             if (state.fetching) {
+                // Another task sees to the refresh: the set held serves meanwhile.
+                if (want == .current) if (held) |c| if (now < c.usable_until) return take(c);
                 const before = state.outcomes;
                 guard.wait(&r.fetched, io, .none) catch |err| switch (err) {
                     error.Canceled => |e| return e,

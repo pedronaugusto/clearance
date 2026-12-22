@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A DPoP proof's `ath` and a token's `cnf` (`jkt`, `x5t#S256`, from the token or from introspection) are held to a SHA-256's length before they are decoded: a member of any other length refuses the proof (`WrongAccessToken`) or leaves the token bound to nothing a request can prove. `base64url.decode` returns `Invalid` for a text longer than its buffer.
 - A valid token of many claims, or with long arrays, verifies in the scratch `jws.scratchLength` asks for, where it was refused as `InvalidClaims` (by `bearer.Verifier` too): `jws.scratchLength`, `jws.scratchLengthJson` and `jwe.scratchLength` are what a token of that length takes at most, its claims read into numbers, strings and arrays of strings. A buffer that runs out is `ScratchTooSmall` wherever it does (`Check.scratch`), never a bad header, claim or document, and a shorter buffer serves any token that fits it. A token, exchange, device or signed UserInfo response of many members is read the same way.
 - `bearer.Verifier` records a DPoP proof in its replay set once the access token is found valid: only holders of valid tokens take a place in the set.
+- A `RemoteKeySet` past its lifetime serves from the set held, through `stale_if_error`, while one task fetches the next: a key server that takes connections and never answers holds that task alone, where it held every verification.
 
 ## [0.5.1] - 2026-12-21
 

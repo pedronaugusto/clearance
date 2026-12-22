@@ -132,7 +132,7 @@ resource's metadata from `WWW-Authenticate`'s `resource_metadata` or its well-kn
 answer's lifetime clamped to 5 minutes..24 hours (1 hour when it gives none), fetched again at
 most once per cooldown (60 s) whatever unknown `kid`s arrive, one fetch at a time for all its
 waiters, and a set past its expiry still used for a grace (`stale_if_error`, 1 hour; zero
-turns it off) while its key server fails. A rotation costs no refused token, and a flood of
+turns it off) while one task fetches the next and while its key server fails. A rotation costs no refused token, and a flood of
 bad `kid`s is no flood of fetches.
 
 **Client authentication.** Chosen from what the server's metadata lists when the caller does

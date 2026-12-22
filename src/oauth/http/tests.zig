@@ -1158,6 +1158,40 @@ test "a fetch whose task is canceled is no fetch's outcome: a task waiting on it
     try waiting.await(io);
 }
 
+test "a set past its lifetime serves while one task fetches the next" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var p: Provider = undefined;
+    try p.start(io);
+    defer p.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var buffer: [128]u8 = undefined;
+    // Due again as soon as it is fetched.
+    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .min_lifetime = .literal("0s"), .max_lifetime = .literal("0s"), .cooldown = .literal("0s") });
+    defer keys.deinit();
+    try leaseOnce(&keys, io, &http);
+    {
+        p.mutex.lockUncancelable(io);
+        defer p.mutex.unlock(io);
+        p.jwks_delay_ms = 1000;
+    }
+    var fetching = io.concurrent(leaseOnce, .{ &keys, io, &http }) catch return error.SkipZigTest;
+    while (true) {
+        try io.sleep(.fromMilliseconds(5), .awake);
+        p.mutex.lockUncancelable(io);
+        defer p.mutex.unlock(io);
+        if (p.jwks_fetches == 2) break;
+    }
+    const held = leaseOnce(&keys, io, &http);
+    // The fetch goes on: the lease waited for no outcome of it.
+    try expect.failure(error.Canceled, fetching.cancel(io));
+    try held;
+    p.mutex.lockUncancelable(io);
+    defer p.mutex.unlock(io);
+    try expect.equal(@as(u32, 2), p.jwks_fetches);
+}
+
 test "a resource server's bearer check: JWT access tokens with the key set, or introspection; 401 and 403 answers" {
     const gpa = testing.allocator;
     const io = testing.io;
