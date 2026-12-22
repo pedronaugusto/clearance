@@ -2,8 +2,8 @@
 //! client starts: `bay dev discover -- https://accounts.google.com`. Run by
 //! hand against live providers; built by the tests.
 const std = @import("std");
-const uplink = @import("uplink");
 const oauth = @import("clearance.oauth");
+const uplink = oauth.uplink;
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;

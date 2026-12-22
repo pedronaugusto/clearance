@@ -27,9 +27,12 @@ Work in progress toward the public cut.
 Requires Zig 0.17.1. Fetch with `zig fetch --save
 git+https://github.com/pedronaugusto/clearance`, then take the modules through
 `b.dependency` and add them to your executable's imports: `clearance` for
-JWT and JOSE, and `clearance.oauth` too for OAuth 2.1. clearance has no build
-options; uplink, which `clearance.oauth` speaks HTTP through, is fetched with
-it and compiled only in a program that imports `clearance.oauth`.
+JWT and JOSE, and `clearance.oauth` too for OAuth 2.1. The first is
+`dependency.module("clearance")`. The second is made when a build asks for
+it, `@import("clearance").oauth(dependency) orelse return` in your `build.zig`:
+uplink, which it speaks HTTP through, is fetched on that first ask, and never
+for a program that only checks tokens. The `uplink.Client` its calls take is
+`oauth.uplink.Client`. clearance has no build options.
 
 The package a project fetches is clearance's build files and Zig sources: 206 KB compressed,
 0.9 MiB unpacked. Its test data (the JOSE cookbook, RFC 9964's examples and Wycheproof's JOSE

@@ -16,11 +16,12 @@ Wycheproof's JOSE files in the suite, and verification that allocates nothing.
 | `clearance` | JWS, JWE, JWK and JWKS, JWT and its profiles (ID tokens, RFC 9068 access tokens, DPoP proofs, logout tokens) | std, aegis, strand, cloak |
 | `clearance.oauth` | OAuth 2.1: every request built and response read sans I/O (on `uplink.wire` alone), and the flows on `uplink.Client` | the above, uplink |
 
-Both modules are always declared, and the build takes no option: a library takes every
-dependency with its default options, so every project reaching clearance builds the same one.
-uplink is a lazy dependency, fetched with clearance and compiled only in a program that
-imports `clearance.oauth`; a JWT user never compiles uplink or what it brings (reactor, warp,
-xenoglyph). `ci/layers.zig` keeps the JOSE layers from importing uplink, and the OAuth
+`clearance` is always declared; `clearance.oauth` is made by `oauth(dependency)`, a function of
+clearance's `build.zig`, on the first ask and kept with the instance. The build takes no option: a
+library takes every dependency with its default options, so every project reaching clearance builds
+the same one. uplink is a lazy dependency that function alone asks for: a JWT user never fetches
+uplink or what it brings (reactor, warp, xenoglyph). `clearance.oauth` exports the uplink its
+signatures use, so a program names the same one without pinning it. `ci/layers.zig` keeps the JOSE layers from importing uplink, and the OAuth
 messages from importing anything of it but `uplink.wire`, so a split into a messages-only
 module stays additive the day a user with an HTTP stack of its own needs one.
 

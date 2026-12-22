@@ -16,9 +16,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.TokenStore.load` and `loadFn` take `gpa` before `io`.
 - `oauth.RemoteKeySet.Options.fetch` has a timeout of ten seconds. On an `Io` with no task to spare, which can keep no timeout, a fetch is refused with `ConcurrencyUnavailable`: write `.fetch = .{}` there, for a fetch that takes as long as the key server does.
 - `oauth.fresh` is `oauth.Refresher`: `.init(gpa, tokens, .{})` once for the store, then `refresher.fresh(io, http, key, server, client, options)` from any task. `oauth.FreshOptions.margin` is `oauth.Refresher.Options.margin`, a `std.Io.Duration`. `oauth.FreshError` gains `WrongClient` and `WaiterLimit`. A stored set that names no client, or another, is given until it expires and never refreshed: the answer is then null, and a sign-in is due.
+- The module `clearance.oauth` is made when a build asks for it: `@import("clearance").oauth(dependency) orelse return` in `build.zig`, in place of `dependency.module("clearance.oauth")`. A program that uses `clearance` alone fetches no uplink.
 
 ### Added
 
+- `oauth.uplink`: the uplink whose `Client` and `Diagnostics` the calls of `clearance.oauth` take.
 - `oauth.Refresher`: a store's tokens kept fresh for any number of tasks. One task refreshes a key at a time; the others wait and take the set it saved, or its failure, and one of them takes over when it is canceled.
 - `oauth.bearer.Verifier.verify` and `grants`, the two halves of `check`: the token, its binding and its proof once per request, then the scopes any number of times, asking nothing of the network. `oauth.bearer.Principal.scheme` is what the token was presented as.
 - `oauth.TokenSet.client_id`, the client a grant gave the tokens to, written and read with the set, and `oauth.TokenSet.belongsTo`. `oauth.token.ReadOptions.client_id` is what a token response read by hand names.

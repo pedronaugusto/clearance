@@ -1,44 +1,55 @@
 const std = @import("std");
 
 /// What a project that depends on clearance builds: `clearance`, JWT and
-/// JOSE, on std, aegis, strand and cloak alone, and `clearance.oauth`, OAuth
-/// 2.1 on uplink, a lazy dependency: uplink is fetched with clearance and
-/// compiled only in a program that imports `clearance.oauth`. No build
-/// option: a library takes every dependency with its default options, so
-/// every project reaching clearance builds the same one.
+/// JOSE, on std, aegis, strand and cloak alone. OAuth 2.1, `clearance.oauth`,
+/// is `oauth`'s to make when it is asked for: uplink is a lazy dependency, so
+/// a program that only checks tokens never fetches it. No build option: a
+/// library takes every dependency with its default options, so every project
+/// reaching clearance builds the same one.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const aegis = b.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis");
-    const strand = b.dependency("strand", .{ .target = target, .optimize = optimize }).module("strand");
-    const cloak = b.dependency("cloak", .{ .target = target, .optimize = optimize }).module("cloak");
-    const clearance = b.addModule("clearance", .{
+    _ = b.addModule("clearance", .{
         .root_source_file = b.path("src/clearance.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "aegis", .module = aegis },
-            .{ .name = "strand", .module = strand },
-            .{ .name = "cloak", .module = cloak },
+            .{ .name = "aegis", .module = b.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
+            .{ .name = "strand", .module = b.dependency("strand", .{ .target = target, .optimize = optimize }).module("strand") },
+            .{ .name = "cloak", .module = b.dependency("cloak", .{ .target = target, .optimize = optimize }).module("cloak") },
         },
     });
-    // Declared before uplink is fetched: a consumer's first pass must find
-    // the module it asks for, and only learns here what to fetch.
-    const oauth = b.addModule("clearance.oauth", .{
-        .root_source_file = b.path("src/oauth.zig"),
+}
+
+/// `clearance.oauth`, OAuth 2.1 on uplink, of the clearance instance `dep`:
+/// on that instance's `clearance`, for its target and in its mode. Made on
+/// the first ask and kept with the instance, so whatever asks one instance
+/// gets one module. Null until uplink is fetched: return from `build`, and
+/// Zig fetches it and runs the build again.
+///
+///     const clearance = b.dependency("clearance", .{ .target = target, .optimize = optimize });
+///     const oauth = @import("clearance").oauth(clearance) orelse return;
+///     program.root_module.addImport("clearance.oauth", oauth);
+pub fn oauth(dep: *std.Build.Dependency) ?*std.Build.Module {
+    const d = dep.builder;
+    if (d.modules.get("clearance.oauth")) |made| return made;
+    const jose = dep.module("clearance");
+    const target = jose.resolved_target.?;
+    const optimize = jose.optimize.?;
+    const uplink = d.dependencyLazy("uplink", .{ .target = target, .optimize = optimize }) catch return null;
+    return d.addModule("clearance.oauth", .{
+        .root_source_file = d.path("src/oauth.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "aegis", .module = aegis },
-            .{ .name = "strand", .module = strand },
-            .{ .name = "cloak", .module = cloak },
-            .{ .name = "clearance", .module = clearance },
+            .{ .name = "aegis", .module = d.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
+            .{ .name = "strand", .module = d.dependency("strand", .{ .target = target, .optimize = optimize }).module("strand") },
+            .{ .name = "cloak", .module = d.dependency("cloak", .{ .target = target, .optimize = optimize }).module("cloak") },
+            .{ .name = "clearance", .module = jose },
+            .{ .name = "uplink.wire", .module = uplink.module("uplink.wire") },
+            .{ .name = "uplink", .module = uplink.module("uplink") },
         },
     });
-    if (b.dependencyLazy("uplink", .{ .target = target, .optimize = optimize })) |uplink| {
-        oauth.addImport("uplink.wire", uplink.module("uplink.wire"));
-        oauth.addImport("uplink", uplink.module("uplink"));
-    } else |err| std.log.debug("uplink not fetched yet ({t}): the build fetches it and configures again", .{err});
 }
 
 /// clearance's development: its tests, its properties, the example and the
@@ -50,6 +61,10 @@ pub fn dev(b: *std.Build, tools: type) void {
     const package = b.dependency("clearance", .{ .target = target, .optimize = optimize });
     const p = package.builder;
     const module = package.module("clearance");
+    // While uplink is not fetched the build ends here, before Zig checks the
+    // options it was given: `addCi` declares the gate's below.
+    _ = p.dependency("uplink", .{ .target = target, .optimize = optimize });
+    const oauth_module = oauth(package).?;
     const filters: []const []const u8 = if (test_filter) |filter| &.{filter} else &.{};
 
     const test_step = b.step("test", "Run the tests, the example and each benchmark once");
@@ -57,19 +72,18 @@ pub fn dev(b: *std.Build, tools: type) void {
 
     // The suite alone, in the mode asked for: what ThreadSanitizer runs.
     // clearance.oauth's tests are a binary of their own, rooted in that
-    // module, after uplink is fetched.
-    const tests = suite(b, "clearance-tests", "clearance", target, optimize, filters);
+    // module.
+    const tests = suite(b, "clearance-tests", module, target, optimize, filters);
     const unit = b.step("unit", "Run the test suite alone");
     const tests_run = b.addRunArtifact(tests);
     unit.dependOn(&tests_run.step);
     test_step.dependOn(unit);
     check.dependOn(&tests.step);
-    const properties = suite(b, "clearance-properties", "clearance", target, optimize, &.{"property_test."});
+    const properties = suite(b, "clearance-properties", module, target, optimize, &.{"property_test."});
     const properties_step = b.step("properties", "Run the properties alone");
     properties_step.dependOn(&b.addRunArtifact(properties).step);
     check.dependOn(&properties.step);
-    const uplink_package = p.dependency("uplink", .{ .target = target, .optimize = optimize });
-    const oauth_tests = suite(b, "clearance-oauth-tests", "clearance.oauth", target, optimize, filters);
+    const oauth_tests = suite(b, "clearance-oauth-tests", oauth_module, target, optimize, filters);
     const oauth_run = b.addRunArtifact(oauth_tests);
     oauth_run.step.dependOn(&tests_run.step);
     unit.dependOn(&oauth_run.step);
@@ -77,7 +91,7 @@ pub fn dev(b: *std.Build, tools: type) void {
 
     // The properties alone, every test of the binary a property: what the
     // fuzzer runs over every parser of untrusted input.
-    const oauth_properties = suite(b, "clearance-oauth-properties", "clearance.oauth", target, optimize, &.{"property_test."});
+    const oauth_properties = suite(b, "clearance-oauth-properties", oauth_module, target, optimize, &.{"property_test."});
     properties_step.dependOn(&b.addRunArtifact(oauth_properties).step);
     check.dependOn(&oauth_properties.step);
 
@@ -106,10 +120,7 @@ pub fn dev(b: *std.Build, tools: type) void {
             .root_source_file = p.path("examples/discover.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{
-                .{ .name = "clearance.oauth", .module = package.module("clearance.oauth") },
-                .{ .name = "uplink", .module = uplink_package.module("uplink") },
-            },
+            .imports = &.{.{ .name = "clearance.oauth", .module = oauth_module }},
         }),
     });
     const discover_run = b.addRunArtifact(discover);
@@ -131,16 +142,15 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
         },
     });
-    // A project that depends on clearance by path for JWT alone: uplink is
-    // fetched with clearance and never compiled, since the program does not
-    // import `clearance.oauth`.
+    // A project that depends on clearance by path for JWT alone, with nothing
+    // to fetch from: it asks for no uplink, since its build never calls
+    // `oauth`.
     tools.preflight.addConsumerCheck(b, p, .{ .package = "clearance", .program = p.path("ci/consumer.zig"), .modules = &.{"clearance"} });
 }
 
-/// The tests run in the module itself (`clearance` or `clearance.oauth`),
+/// The tests run in `module` itself (`clearance` or `clearance.oauth`),
 /// which gets shakedown for them, so a test binary holds one clearance.
-fn suite(b: *std.Build, name: []const u8, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, filters: []const []const u8) *std.Build.Step.Compile {
-    const module = b.dependency("clearance", .{ .target = target, .optimize = optimize }).module(root);
+fn suite(b: *std.Build, name: []const u8, module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, filters: []const []const u8) *std.Build.Step.Compile {
     if (module.import_table.get("shakedown") == null) {
         module.addImport("shakedown", b.dependency("shakedown", .{ .target = target, .optimize = optimize }).module("shakedown"));
     }
@@ -159,6 +169,6 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
     const package = b.dependency("clearance", .{ .target = target, .optimize = optimize });
     return b.allocator.dupe(std.Build.Module.Import, &.{
         .{ .name = "clearance", .module = package.module("clearance") },
-        .{ .name = "clearance.oauth", .module = package.module("clearance.oauth") },
+        .{ .name = "clearance.oauth", .module = oauth(package).? }, // `dev` ends before this while uplink is not fetched
     }) catch @panic("OOM");
 }

@@ -56,6 +56,10 @@ pub const challenge = @import("oauth/challenge.zig");
 /// Where a client keeps its tokens: the interface and a store in memory.
 pub const store = @import("oauth/store.zig");
 
+/// The uplink these flows run on: its `Client` is the one they take, and its
+/// `Diagnostics` what `fetch.Options` asks for.
+pub const uplink = @import("uplink");
+
 // The flows, on uplink's client. Each takes the client and `io` per call and
 // keeps neither.
 
