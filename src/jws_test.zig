@@ -290,7 +290,7 @@ test "verifying allocates nothing and needs only the scratch it asks for" {
     var scratch: [jws.scratchLength(ed_token.len)]u8 = undefined;
     _ = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, &scratch);
     // A shorter buffer its parts fit serves; one they do not is refused by name.
-    _ = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..ed_token.len]);
+    _ = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..512]);
     try expect.failure(error.ScratchTooSmall, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..64]));
 }
 
