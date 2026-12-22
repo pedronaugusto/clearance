@@ -8,7 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- `RemoteKeySet.Snapshot.fresh_until` and `usable_until` are `clearance.time.Uptime`, seconds on the clock nobody sets (`.boot`), not an `i64` of seconds since the epoch: compare them with `clearance.time.uptime(io)`.
+- `oauth.RemoteKeySet.Snapshot.fresh_until` and `oauth.RemoteKeySet.Snapshot.usable_until` are `clearance.time.Uptime`, seconds on the clock nobody sets (`.boot`), not an `i64` of seconds since the epoch: compare them with `clearance.time.uptime(io)`.
+- `dpop.Verified.storage` is 12 KiB, not 4: a proof's key may be an ML-DSA one. A `dpop.Verified` takes that much more of the stack it is on.
 
 ### Added
 
