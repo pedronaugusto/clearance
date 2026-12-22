@@ -44,13 +44,13 @@ pub const Result = union(enum) {
 const Entry = struct {
     arena: *std.heap.ArenaAllocator,
     value: Introspection,
-    /// Seconds on the clock nobody sets, the time the system sleeps counted.
-    until: i64,
+    /// When it is kept no more.
+    until: time.Uptime,
 
-    /// Whether the entry answers at `elapsed` on its clock, `today` (seconds
+    /// Whether the entry answers at `at`, `today` (seconds
     /// since the epoch) before the token's own end.
-    fn holds(e: Entry, elapsed: i64, today: i64) bool {
-        return elapsed < e.until and (if (e.value.exp) |exp| today < exp else true);
+    fn holds(e: Entry, at: time.Uptime, today: i64) bool {
+        return at.compare(e.until) == .lt and (if (e.value.exp) |exp| today < exp else true);
     }
 };
 
@@ -99,12 +99,12 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
     std.crypto.hash.sha2.Sha256.hash(token, &key, .{});
     const now = std.Io.Clock.real.now(io);
     const today: i64 = time.unixSeconds(now);
-    const elapsed: i64 = std.Io.Clock.boot.now(io).toSeconds();
+    const uptime = time.uptime(io);
     {
         var order: Locks.Context = .{};
         var held = try i.entries.acquireOrdered(io, &order);
         defer held.deinit(io);
-        if (held.value().get(key)) |e| if (e.holds(elapsed, today)) return .{ .introspected = try clone(arena, e.value) };
+        if (held.value().get(key)) |e| if (e.holds(uptime, today)) return .{ .introspected = try clone(arena, e.value) };
     }
 
     var request = try introspection.request(i.gpa, io, i.client, token, .{ .issuer = i.issuer, .now = now });
@@ -126,14 +126,14 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
     const longest: i64 = i.options.max_lifetime.raw();
     const lifetime = if (value.active and value.exp != null) @min(longest, value.exp.? -| today) else longest;
     entry.value = value;
-    entry.until = elapsed +| lifetime;
+    entry.until = uptime.saturatingAdd(.fromRaw(lifetime));
     if (lifetime <= 0 or i.options.max_entries == 0) return .{ .introspected = out };
 
     var order: Locks.Context = .{};
     var held = try i.entries.acquireOrdered(io, &order);
     defer held.deinit(io);
     const entries = held.value();
-    if (entries.count() >= i.options.max_entries) evict(i.gpa, entries, elapsed);
+    if (entries.count() >= i.options.max_entries) evict(i.gpa, entries, uptime);
     const slot = try entries.getOrPut(i.gpa, key);
     if (slot.found_existing) drop(i.gpa, slot.value_ptr);
     slot.value_ptr.* = entry;
@@ -143,9 +143,9 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
 
 /// Makes room for one: every expired answer dropped, else the one closest
 /// to its expiry.
-fn evict(gpa: std.mem.Allocator, entries: *Entries, now: i64) void {
+fn evict(gpa: std.mem.Allocator, entries: *Entries, now: time.Uptime) void {
     var soonest: ?[32]u8 = null;
-    var soonest_until: i64 = std.math.maxInt(i64);
+    var soonest_until: time.Uptime = .fromRaw(std.math.maxInt(i64));
     // Room for every entry, so each expired one is listed; without that
     // room, none is, and the soonest to expire is dropped.
     var none: [0][32]u8 = .{};
@@ -154,12 +154,12 @@ fn evict(gpa: std.mem.Allocator, entries: *Entries, now: i64) void {
     var expired: usize = 0;
     var it = entries.iterator();
     while (it.next()) |e| {
-        if (e.value_ptr.until <= now) {
+        if (e.value_ptr.until.compare(now) != .gt) {
             if (expired < room.len) {
                 room[expired] = e.key_ptr.*;
                 expired += 1;
             }
-        } else if (e.value_ptr.until < soonest_until) {
+        } else if (e.value_ptr.until.compare(soonest_until) == .lt) {
             soonest_until = e.value_ptr.until;
             soonest = e.key_ptr.*;
         }

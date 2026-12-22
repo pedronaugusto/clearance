@@ -6,8 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `RemoteKeySet.Snapshot.fresh_until` and `usable_until` are `clearance.time.Uptime`, seconds on the clock nobody sets (`.boot`), not an `i64` of seconds since the epoch: compare them with `clearance.time.uptime(io)`.
+
 ### Added
 
+- `clearance.time.Uptime` and `clearance.time.uptime`: the clock the lifetimes of a `RemoteKeySet` and an `Introspector` are kept on.
 - `base64url.decodeExact(length, text)`: a value of exactly `length` bytes (a hash, a thumbprint), any other length `Invalid`.
 - `dpop.record`: a verified proof recorded in a replay set, for a server that checks the access token between the two.
 - `oauth.FreshOptions.unsaved`: given the renewed tokens when the store fails to save them, to save again.
@@ -19,7 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `bearer.Verifier` records a DPoP proof in its replay set once the access token is found valid.
 - `bearer.Verifier` holds a DPoP proof to its length bound before it makes room to read it.
 - A `RemoteKeySet` past its lifetime serves from the set held, through `stale_if_error`, while one task fetches the next: the others wait only with no set to use, or for a key the set lacks.
-- `RemoteKeySet` and `Introspector` keep their lifetimes and the cooldown on a clock nobody sets (`.boot`): a system clock stepped back neither stops the fetches nor lengthens what is kept. `Snapshot.fresh_until` and `usable_until` are seconds on that clock.
+- `RemoteKeySet` and `Introspector` keep their lifetimes and the cooldown on a clock nobody sets (`.boot`): a system clock stepped back neither stops the fetches nor lengthens what is kept.
 - `oauth.fresh` answered `invalid_grant` reads the store again: when another task has renewed the tokens since, it uses what that task saved, and forgets the entry only while it holds the refresh token refused.
 - `oauth.fresh` saves renewed tokens whatever cancel lands meanwhile; the cancel is met after.
 - `dpop.Session.headers` wipes and frees the access token's copy when its last allocation fails.

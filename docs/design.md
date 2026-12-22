@@ -28,7 +28,7 @@ module stays additive the day a user with an HTTP stack of its own needs one.
 
 | Layer | Files | What |
 |---|---|---|
-| codecs | `base64url.zig`, `time.zig` | Strict base64url without padding (non-canonical trailing bits refused); NumericDate |
+| codecs | `base64url.zig`, `time.zig` | Strict base64url without padding (non-canonical trailing bits refused); NumericDate, and the clock lifetimes are kept on |
 | algorithms | `Algorithm.zig` | The JWS algorithms, ML-DSA (`AKP` keys, RFC 9964) among them; `none` unrepresentable |
 | keys | `Key.zig`, `jwk.zig` | JWK and JWKS read, validated and selected, for signatures or for encryption; private keys; thumbprints (RFC 7638, 9278) |
 | JWS | `jws.zig` | Compact and JSON serializations, RFC 7797, verify and sign (or an external signer), `inspect` |

@@ -21,6 +21,7 @@ const fetch = @import("fetch.zig");
 
 const jwk = clearance.jwk;
 const jwt = clearance.jwt;
+const time = clearance.time;
 const Key = clearance.Key;
 const RemoteKeySet = @This();
 
@@ -68,10 +69,10 @@ pub const Snapshot = struct {
     set: jwk.KeySet,
     /// One for the key set holding it as its current one, one per lease.
     refs: aegis.Atomic(Refs),
-    /// On `seconds`' clock: when it is to be fetched again.
-    fresh_until: i64,
-    /// On `seconds`' clock: when it is used no more, fetched or not.
-    usable_until: i64,
+    /// When it is to be fetched again.
+    fresh_until: time.Uptime,
+    /// When it is used no more, fetched or not.
+    usable_until: time.Uptime,
 
     const Refs = aegis.units.Count(Snapshot, u32);
 
@@ -108,8 +109,8 @@ const State = struct {
     current: ?*Snapshot = null,
     /// A task is fetching.
     fetching: bool = false,
-    /// On `seconds`' clock: when the last fetch began.
-    last_attempt: ?i64 = null,
+    /// When the last fetch began.
+    last_attempt: ?time.Uptime = null,
     /// Why the last fetch failed, null after a success.
     last_error: ?FetchError = null,
     /// Fetches that ended with an outcome, a set or a failure, counted. A fetch
@@ -148,7 +149,7 @@ pub const Want = enum {
 pub fn lease(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, want: Want) (LeaseError || std.Io.Cancelable)!Lease {
     var waited = false;
     while (true) {
-        const now = seconds(io);
+        const now = time.uptime(io);
         // Under the lock: the set held, a wait for a fetch, or this task's own fetch.
         const previous_attempt = plan: {
             var order: Locks.Context = .{};
@@ -156,12 +157,12 @@ pub fn lease(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, want: Want) (Le
             defer guard.deinit(io);
             const state = guard.value();
             const held = state.current;
-            const stale = if (held) |c| now >= c.fresh_until else true;
+            const stale = if (held) |c| now.compare(c.fresh_until) != .lt else true;
             if (!stale and (want == .current or waited)) return take(held.?);
             if (waited) return usableOr(state, now);
             if (state.fetching) {
                 // Another task sees to the refresh: the set held serves meanwhile.
-                if (want == .current) if (held) |c| if (now < c.usable_until) return take(c);
+                if (want == .current) if (held) |c| if (now.compare(c.usable_until) == .lt) return take(c);
                 const before = state.outcomes;
                 guard.wait(&r.fetched, io, .none) catch |err| switch (err) {
                     error.Canceled => |e| return e,
@@ -174,7 +175,7 @@ pub fn lease(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, want: Want) (Le
                 waited = guard.value().outcomes != before;
                 continue;
             }
-            const cooling = if (state.last_attempt) |at| now - at < @as(i64, r.options.cooldown.raw()) else false;
+            const cooling = if (state.last_attempt) |at| at.saturatingDurationTo(now).compare(r.options.cooldown.convert(.second, i64, .exact)) == .lt else false;
             if (cooling) return usableOr(state, now);
             state.fetching = true;
             defer state.last_attempt = now;
@@ -208,8 +209,8 @@ pub fn lease(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, want: Want) (Le
 }
 
 /// The set held while still usable, else why there is none.
-fn usableOr(state: *const State, now: i64) LeaseError!Lease {
-    if (state.current) |c| if (now < c.usable_until) return take(c);
+fn usableOr(state: *const State, now: time.Uptime) LeaseError!Lease {
+    if (state.current) |c| if (now.compare(c.usable_until) == .lt) return take(c);
     return state.last_error orelse error.Unavailable;
 }
 
@@ -218,7 +219,7 @@ fn take(s: *Snapshot) Lease {
     return .{ .keys = s.set.keys, .snapshot = s };
 }
 
-fn fetchSet(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, now: i64) FetchError!*Snapshot {
+fn fetchSet(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, now: time.Uptime) FetchError!*Snapshot {
     var answer = try fetch.get(r.gpa, io, http, r.uri, r.options.keys.max_bytes, r.options.fetch);
     defer answer.deinit(r.gpa);
     if (answer.status < 200 or answer.status > 299) return error.UnexpectedStatus;
@@ -229,21 +230,16 @@ fn fetchSet(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, now: i64) FetchE
         @as(i64, r.options.min_lifetime.raw()),
         @as(i64, r.options.max_lifetime.raw()),
     );
+    const fresh_until = now.saturatingAdd(.fromRaw(lifetime));
     const s = try r.gpa.create(Snapshot);
     s.* = .{
         .gpa = r.gpa,
         .set = set,
         .refs = .init(.fromRaw(1)),
-        .fresh_until = now + lifetime,
-        .usable_until = now + lifetime + @as(i64, r.options.stale_if_error.raw()),
+        .fresh_until = fresh_until,
+        .usable_until = fresh_until.saturatingAdd(r.options.stale_if_error.convert(.second, i64, .exact)),
     };
     return s;
-}
-
-/// The second of the clock lifetimes and the cooldown are kept on: one
-/// nobody sets, the time the system sleeps counted.
-fn seconds(io: std.Io) i64 {
-    return std.Io.Clock.boot.now(io).toSeconds();
 }
 
 /// A JWT verified with the keys of a lease the caller releases once done
