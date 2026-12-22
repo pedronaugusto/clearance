@@ -25,6 +25,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A device authorization's `user_code`, `verification_uri` and `verification_uri_complete` hold no control character, C1's (U+0080 to U+009F) among them: an answer with one is `InvalidResponse`.
 - A request object's `max_age` is a JSON number, and its `claims`, `authorization_details` and `registration` are JSON (RFC 9101 section 4), where each was a string. A value that is not a number or JSON is still written as the string given.
 - `TokenSet.write`, `metadata.ProtectedResource.write` and `jwe.encrypt` given a string that is not UTF-8, which JSON cannot hold, return `WriteFailed`.
+- Signing with a cloak EC key on a curve other than the algorithm's (`jws.Signer.private`) is `InvalidKey`, where it wrote a token no verifier takes.
 
 ## [0.5.1] - 2026-12-21
 

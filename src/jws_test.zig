@@ -294,6 +294,21 @@ test "verifying allocates nothing and needs only the scratch it asks for" {
     try expect.failure(error.ScratchTooSmall, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..64]));
 }
 
+test "an ECDSA algorithm signs with a key on its own curve alone" {
+    const io = std.testing.io;
+    const rows = [_]struct { cloak.PrivateKey.Kind, Algorithm }{ .{ .p256, .es256 }, .{ .p384, .es384 }, .{ .p521, .es512 } };
+    for (rows) |row| {
+        const key = try cloak.PrivateKey.generate(gpa, io, row[0]);
+        defer key.deinit();
+        for ([_]Algorithm{ .es256, .es384, .es512, .eddsa }) |alg| {
+            var out: std.Io.Writer.Allocating = .init(gpa);
+            defer out.deinit();
+            const signed = jws.sign(gpa, io, &out.writer, .{}, "p", .{ .private = .{ .alg = alg, .key = key } });
+            if (alg == row[1]) try signed else try expect.failure(error.InvalidKey, signed);
+        }
+    }
+}
+
 test "a header of many members is read whole in the scratch asked for, and named when the buffer runs out" {
     const secret: [32]u8 = @splat(0x31);
     const keys = [_]Key{Key.hmac(&secret)};

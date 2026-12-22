@@ -904,6 +904,11 @@ fn signInput(io: std.Io, signer: Signer, input: []const u8, buffer: *[cloak.Priv
         },
         .private => |p| blk: {
             if (alg.family() == .hmac) return error.InvalidKey;
+            // cloak signs any hash on any curve; a JWS algorithm is of one curve.
+            if (alg.curve()) |curve| switch (p.key.publicKey()) {
+                .ec => |ec| if (ec.curve != curve) return error.InvalidKey,
+                else => return error.InvalidKey,
+            };
             var noise_owner: aegis.Secret([cloak.PrivateKey.max_noise]u8) = .init(undefined);
             defer noise_owner.deinit();
             const noise = noise_owner.exposeMut();
