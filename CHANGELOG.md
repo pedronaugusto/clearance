@@ -26,6 +26,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A request object's `max_age` is a JSON number, and its `claims`, `authorization_details` and `registration` are JSON (RFC 9101 section 4), where each was a string. A value that is not a number or JSON is still written as the string given.
 - `TokenSet.write`, `metadata.ProtectedResource.write` and `jwe.encrypt` given a string that is not UTF-8, which JSON cannot hold, return `WriteFailed`.
 - Signing with a cloak EC key on a curve other than the algorithm's (`jws.Signer.private`) is `InvalidKey`, where it wrote a token no verifier takes.
+- `dpop.verifyProof` takes a proof under an ML-DSA key, which it refused as `InvalidKey`: a proof's `jwk` may be 4 KiB long, and `dpop.Expected.max_bytes` is 16 KiB by default, where it was 8.
 
 ## [0.5.1] - 2026-12-21
 

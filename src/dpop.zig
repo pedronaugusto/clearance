@@ -110,7 +110,8 @@ pub const Expected = struct {
     /// once the token is valid, so only holders of valid tokens take a place
     /// in the set.
     replay: ?*jwt.Replay = null,
-    max_bytes: aegis.units.Bytes(usize) = .literal("8KiB"),
+    /// An ML-DSA-87 proof, the longest, takes about 11 KiB.
+    max_bytes: aegis.units.Bytes(usize) = .literal("16KiB"),
     min_rsa_bits: u16 = 2048,
     diagnostics: ?*jws.Diagnostics = null,
 };
@@ -126,8 +127,13 @@ pub const Verified = struct {
     storage: [key_storage]u8,
 };
 
-/// Room for a proof's key: an RSA key of 4096 bits and its JSON.
-const key_storage = 4096;
+/// The longest `jwk` a proof carries: an ML-DSA-87 key's, 2592 bytes in
+/// base64url and its members' names.
+const max_key_json = 4096;
+
+/// Room for a proof's key: its JSON, and as much again twice for the
+/// members read and decoded from it.
+const key_storage = 3 * max_key_json;
 
 pub const VerifyError = jws.VerifyError || error{
     /// The header has no `jwk`, or one that is no public key clearance
@@ -206,7 +212,7 @@ fn verifyChecked(io: std.Io, proof: []const u8, expected: Expected, now: std.Io.
     };
     if (!jwt.mediaTypeIs(inspected.typ orelse return error.WrongType, media_type)) return error.WrongType;
     const raw_key = inspected.jwk orelse return error.InvalidKey;
-    if (raw_key.len > key_storage / 4) return error.InvalidKey;
+    if (raw_key.len > max_key_json) return error.InvalidKey;
     @memcpy(out.storage[0..raw_key.len], raw_key);
     var fixed: std.heap.FixedBufferAllocator = .init(out.storage[raw_key.len..]);
     out.key = jwk.readPublic(fixed.allocator(), out.storage[0..raw_key.len], .signatures, expected.min_rsa_bits) catch |err| return switch (err) {
@@ -365,6 +371,29 @@ test "a proof is written with its key in the header and verified for its request
     try expect.failure(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds + 61 * std.time.ns_per_s }, &scratch, &verified));
     try expect.failure(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds - std.time.ns_per_s }, &scratch, &verified));
     try expect.failure(error.AlgorithmNotAllowed, verifyProof(testing.io, text, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = "https://server.example.com/token" }, test_now, &scratch, &verified));
+}
+
+test "a proof under each ML-DSA key is written and verified within the default bound" {
+    const cloak = @import("cloak");
+    const gpa = testing.allocator;
+    const rows = [_]struct { cloak.PrivateKey.Kind, Algorithm }{ .{ .mldsa44, .ml_dsa_44 }, .{ .mldsa65, .ml_dsa_65 }, .{ .mldsa87, .ml_dsa_87 } };
+    for (rows) |row| {
+        const private = try cloak.PrivateKey.generate(gpa, testing.io, row[0]);
+        defer private.deinit();
+        const public = private.publicKey().mldsa;
+        const key: Key = .{
+            .signer = .{ .private = .{ .alg = row[1], .key = private } },
+            .public = .{ .material = .{ .akp = .{ .level = public.level, .public = public.bytes } } },
+        };
+        const text = try testProof(gpa, &key, .{ .htm = "GET", .htu = "https://rs.example/mcp", .access_token = "at" }, test_now);
+        defer gpa.free(text);
+        const scratch = try gpa.alloc(u8, jws.scratchLength(text.len));
+        defer gpa.free(scratch);
+        var verified: Verified = undefined;
+        try verifyProof(testing.io, text, .{ .algorithms = &.{row[1]}, .htm = "GET", .htu = "https://rs.example/mcp", .access_token = "at" }, test_now, scratch, &verified);
+        try expect.equalSlices(u8, &key.thumbprint(), &verified.thumbprint);
+        try expect.equal(public.level, verified.key.material.akp.level);
+    }
 }
 
 test "the access token's hash and the server's nonce are held to; a replayed proof is refused" {

@@ -95,7 +95,7 @@ parse). Explicit typing is checked where the profile has one (`at+jwt`; an ID to
 none). Answers jsonwebtoken CVE-2026-25537 and jwt-go CVE-2020-26160; RFC 8725 §3.11.
 
 **Untrusted sizes.** A compact token is split by counting its dots once, refusing a third,
-before anything is decoded or allocated. Every reader has a size bound (16 KiB a token, 8 KiB
+before anything is decoded or allocated. Every reader has a size bound (16 KiB a token, 16 KiB
 a DPoP proof, 64 KiB a JWE, 1 MiB a key set) and a JSON depth bound in strand's bounded parser;
 nothing recurses on input. Answers go-jose CVE-2025-27144, golang-jwt CVE-2025-30204, x/oauth2
 CVE-2025-22868, authlib CVE-2025-61920 and Nimbus CVE-2025-53864.
