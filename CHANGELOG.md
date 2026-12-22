@@ -18,6 +18,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `dpop.record`: a verified proof recorded in a replay set, for a server that checks the access token between the two.
 - `oauth.FreshOptions.unsaved`: given the renewed tokens when the store fails to save them, to save again.
 
+### Changed
+
+- Pins uplink 0.12.1 and cloak 0.25.2. A program that names uplink itself names that version, or its `uplink.Client` is not the one `clearance.oauth` takes.
+- An answer with a chunk size of more than sixteen hex digits, leading zeros included, or more than 4 KiB of whitespace after one, is `ConnectionFailed`.
+
 ### Fixed
 
 - A DPoP proof's `ath` and a token's `cnf` (`jkt`, `x5t#S256`, from the token or from introspection) are held to a SHA-256's length before they are decoded: a member of any other length refuses the proof (`WrongAccessToken`) or leaves the token bound to nothing a request can prove. `base64url.decode` returns `Invalid` for a text longer than its buffer.
