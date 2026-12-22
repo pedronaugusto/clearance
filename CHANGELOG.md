@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A DPoP proof's `ath` and a token's `cnf` (`jkt`, `x5t#S256`, from the token or from introspection) are held to a SHA-256's length before they are decoded: a member of any other length refuses the proof (`WrongAccessToken`) or leaves the token bound to nothing a request can prove. `base64url.decode` returns `Invalid` for a text longer than its buffer.
-- A valid token of many claims, or with long arrays, verifies in the scratch `jws.scratchLength` asks for, where it was refused as `InvalidClaims` (by `bearer.Verifier` too): `jws.scratchLength`, `jws.scratchLengthJson` and `jwe.scratchLength` are what a token of that length takes at most, its claims read into numbers, strings and arrays of strings. A buffer that runs out is `ScratchTooSmall` wherever it does (`Check.scratch`), never a bad header, claim or document, and a shorter buffer serves any token that fits it. A token, exchange, device or signed UserInfo response of many members is read the same way.
+- A valid token of many claims, or with long arrays, verifies in the scratch `jws.scratchLength` asks for, by `bearer.Verifier` too: `jws.scratchLength`, `jws.scratchLengthJson` and `jwe.scratchLength` are what a token of that length takes at most, its claims read into numbers, strings and arrays of strings. A buffer that runs out is `ScratchTooSmall` wherever it does (`Check.scratch`), never a bad header, claim or document, and a shorter buffer serves any token that fits it. A token, exchange, device or signed UserInfo response of many members is read the same way.
 - `bearer.Verifier` records a DPoP proof in its replay set once the access token is found valid.
 - `bearer.Verifier` holds a DPoP proof to its length bound before it makes room to read it.
 - A `RemoteKeySet` past its lifetime serves from the set held, through `stale_if_error`, while one task fetches the next: the others wait only with no set to use, or for a key the set lacks.
@@ -24,10 +24,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.fresh` saves renewed tokens whatever cancel lands meanwhile; the cancel is met after.
 - `dpop.Session.headers` wipes and frees the access token's copy when its last allocation fails.
 - A device authorization's `user_code`, `verification_uri` and `verification_uri_complete` hold no control character, C1's (U+0080 to U+009F) among them: an answer with one is `InvalidResponse`.
-- A request object's `max_age` is a JSON number, and its `claims`, `authorization_details` and `registration` are JSON (RFC 9101 section 4), where each was a string. A value that is not a number or JSON is still written as the string given.
+- A request object's `max_age` is a JSON number, and its `claims`, `authorization_details` and `registration` are JSON (RFC 9101 section 4). A value that is not a number or JSON is still written as the string given.
 - `TokenSet.write`, `metadata.ProtectedResource.write` and `jwe.encrypt` given a string that is not UTF-8, which JSON cannot hold, return `WriteFailed`.
-- Signing with a cloak EC key on a curve other than the algorithm's (`jws.Signer.private`) is `InvalidKey`, where it wrote a token no verifier takes.
-- `dpop.verifyProof` takes a proof under an ML-DSA key, which it refused as `InvalidKey`: a proof's `jwk` may be 4 KiB long, and `dpop.Expected.max_bytes` is 16 KiB by default, where it was 8.
+- Signing with a cloak EC key on a curve other than the algorithm's (`jws.Signer.private`) is `InvalidKey`.
+- `dpop.verifyProof` takes a proof under an ML-DSA key: a proof's `jwk` may be 4 KiB long, and `dpop.Expected.max_bytes` is 16 KiB by default.
 
 ## [0.5.1] - 2026-12-21
 
