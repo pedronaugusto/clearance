@@ -148,7 +148,8 @@ at the request, refresh token, granted scope, ID token. `token_type` is read cas
 an ID token asked for is validated. A refresh keeps the old refresh token when the answer
 omits one (RFC 6749 §6). Flows read and write a `TokenStore` (load, save, forget); an in-memory
 one ships, a durable one is the caller's, and `fresh` refreshes a set within a margin of its
-expiry. A 403 `insufficient_scope` names the scopes to ask again, the granted ones kept.
+expiry: refused `invalid_grant`, it reads the store again before it forgets, for another task may
+have renewed the set, and a save is never cut short by a cancel. A 403 `insufficient_scope` names the scopes to ask again, the granted ones kept.
 
 **Resource server.** `bearer.Verifier` reads `Authorization: Bearer` (never the query
 parameter, the form body only when asked), checks a JWT access token through a key set or

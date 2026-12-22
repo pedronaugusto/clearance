@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `base64url.decodeExact(length, text)`: a value of exactly `length` bytes (a hash, a thumbprint), any other length `Invalid`.
 - `dpop.record`: a verified proof recorded in a replay set, for a server that checks the access token between the two.
+- `oauth.FreshOptions.unsaved`: given the renewed tokens when the store fails to save them, to save again.
 
 ### Fixed
 
@@ -18,6 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `bearer.Verifier` records a DPoP proof in its replay set once the access token is found valid: only holders of valid tokens take a place in the set.
 - A `RemoteKeySet` past its lifetime serves from the set held, through `stale_if_error`, while one task fetches the next: a key server that takes connections and never answers holds that task alone, where it held every verification.
 - `RemoteKeySet` and `Introspector` keep their lifetimes and the cooldown on a clock nobody sets (`.boot`): a system clock stepped back neither stops the fetches nor lengthens what is kept. `Snapshot.fresh_until` and `usable_until` are seconds on that clock.
+- `oauth.fresh` answered `invalid_grant` reads the store again: when another task has renewed the tokens since, it uses what that task saved, and forgets the entry only while it holds the refresh token refused.
+- `oauth.fresh` saves renewed tokens whatever cancel lands meanwhile; the cancel is met after.
 
 ## [0.5.1] - 2026-12-21
 
