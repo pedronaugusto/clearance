@@ -740,7 +740,8 @@ const Wrapped = struct {
 /// Encrypts `plaintext` under a fresh content key (or, for `dir`, the
 /// recipient's) to every one of `recipients`, and writes the JWE in `form`.
 /// `io` draws the content key, the IVs, salts and RSA-OAEP seeds, and an
-/// ECDH-ES recipient's ephemeral key.
+/// ECDH-ES recipient's ephemeral key. A `typ`, `cty` or `kid` that is not
+/// UTF-8, which JSON cannot hold, is `WriteFailed`.
 pub fn encrypt(gpa: std.mem.Allocator, io: std.Io, out: *Writer, header: EncryptHeader, plaintext: []const u8, recipients: []const Recipient, form: Serialization, options: EncryptOptions) EncryptError!void {
     return encryptDrawn(gpa, .{ .io = io }, out, header, plaintext, recipients, form, options);
 }
@@ -960,11 +961,7 @@ const HeaderOut = struct {
 };
 
 fn writeHeader(w: *Writer, header: HeaderOut) Writer.Error!void {
-    var object = strand.json.writeObjectOpen(w, header, .{ .nulls = .omit }) catch |err| return switch (err) {
-        error.WriteFailed => error.WriteFailed,
-        // unreachable: strings and an integer, each one JSON value
-        else => unreachable,
-    };
+    var object = strand.json.writeObjectOpen(w, header, .{ .nulls = .omit }) catch return error.WriteFailed;
     try object.close();
 }
 

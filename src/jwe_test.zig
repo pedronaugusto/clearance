@@ -482,6 +482,8 @@ test "JWE: encrypt to each kind of recipient, and to three at once, decrypts bac
     }
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
+    try expect.failure(error.WriteFailed, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm, .cty = "\xff" }, message, recipients[0..1], .compact, .{}));
+    out.clearRetainingCapacity();
     try expect.failure(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &recipients, .compact, .{}));
     try expect.failure(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, &.{}, .general, .{}));
     try expect.failure(error.InvalidRecipients, jwe.encrypt(gpa, io, &out.writer, .{ .enc = .a128gcm }, message, recipients[0..1], .compact, .{ .aad = "x" }));

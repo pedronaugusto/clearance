@@ -217,7 +217,8 @@ pub const TokenSet = struct {
     }
 
     /// Writes the set as JSON, for a store that keeps it across runs. The
-    /// output holds the tokens: the store keeps it as a secret.
+    /// output holds the tokens: the store keeps it as a secret. A string that
+    /// is not UTF-8, which JSON cannot hold, is `WriteFailed`.
     pub fn write(set: *const TokenSet, w: *std.Io.Writer) std.Io.Writer.Error!void {
         strand.json.write(w, Stored{
             .access_token = set.access_token,
@@ -226,11 +227,7 @@ pub const TokenSet = struct {
             .refresh_token = set.refresh_token,
             .scope = set.scope,
             .id_token = set.id_token,
-        }, .{ .nulls = .omit }) catch |err| return switch (err) {
-            error.WriteFailed => error.WriteFailed,
-            // unreachable: a fixed schema of strings and an integer always writes
-            else => unreachable,
-        };
+        }, .{ .nulls = .omit }) catch return error.WriteFailed;
     }
 
     /// A set from what `write` wrote.
@@ -413,6 +410,14 @@ test "a set is written for a store and read back" {
     try expect.equal(@as(?i64, 5), back.expires_at);
     try testing.expectEqualStrings("s", back.scope.?);
     try expect.equal(@as(?[]const u8, null), back.refresh_token);
+}
+
+test "a set with a string JSON cannot hold is not written" {
+    var set = try TokenSet.init(testing.allocator, .{ .access_token = "a\xff" });
+    defer set.deinit();
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try expect.failure(error.WriteFailed, set.write(&out.writer));
 }
 
 test "a response is parsed on the stack when small and in wiped heap memory when not; escapes are read either way" {

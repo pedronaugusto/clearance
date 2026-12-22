@@ -134,13 +134,10 @@ pub const ProtectedResource = struct {
     resource_tos_uri: ?[]const u8 = null,
 
     /// Writes the document, for a resource server to serve at its
-    /// well-known location.
+    /// well-known location. A string that is not UTF-8, which JSON cannot
+    /// hold, is `WriteFailed`.
     pub fn write(m: ProtectedResource, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        strand.json.write(w, m, .{ .nulls = .omit }) catch |err| return switch (err) {
-            error.WriteFailed => error.WriteFailed,
-            // unreachable: a fixed schema of strings and lists of strings always writes
-            else => unreachable,
-        };
+        strand.json.write(w, m, .{ .nulls = .omit }) catch return error.WriteFailed;
     }
 };
 
@@ -258,6 +255,9 @@ test "protected resource metadata: the resource matched, the servers issuers, an
     defer out.deinit();
     try m.value.write(&out.writer);
     try testing.expectEqualStrings(body, out.written());
+    out.clearRetainingCapacity();
+    const unnamed: ProtectedResource = .{ .resource = "https://rs.example/mcp", .resource_name = "\xff" };
+    try expect.failure(error.WriteFailed, unnamed.write(&out.writer));
 }
 
 test "RFC 8705 §5: a client over mutual TLS takes the aliases; one absent, or a client without, the endpoint itself" {
