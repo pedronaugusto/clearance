@@ -149,6 +149,9 @@ pub const TokenSet = struct {
     scope: ?[]const u8 = null,
     /// An OpenID Connect ID token, not yet validated.
     id_token: ?[]const u8 = null,
+    /// The client the grant gave the tokens to: the only one that refreshes
+    /// them (RFC 6749 §6). Null when the grant was asked for with no client.
+    client_id: ?[]const u8 = null,
     /// Private: holds every string above.
     storage: aegis.SecretBytes,
     /// What the secret bytes were allocated with, which frees them.
@@ -162,11 +165,12 @@ pub const TokenSet = struct {
         refresh_token: ?[]const u8 = null,
         scope: ?[]const u8 = null,
         id_token: ?[]const u8 = null,
+        client_id: ?[]const u8 = null,
     };
 
     /// A set holding copies of `fields`' strings.
     pub fn init(gpa: std.mem.Allocator, values: Fields) std.mem.Allocator.Error!TokenSet {
-        const strings = .{ "access_token", "refresh_token", "scope", "id_token" };
+        const strings = .{ "access_token", "refresh_token", "scope", "id_token", "client_id" };
         var total: usize = 0;
         inline for (strings) |s| {
             const value: ?[]const u8 = @field(values, s);
@@ -205,7 +209,14 @@ pub const TokenSet = struct {
             .refresh_token = set.refresh_token,
             .scope = set.scope,
             .id_token = set.id_token,
+            .client_id = set.client_id,
         };
+    }
+
+    /// Whether the set names `client_id` as its client. A set that names
+    /// none belongs to no client.
+    pub fn belongsTo(set: *const TokenSet, client_id: []const u8) bool {
+        return std.mem.eql(u8, set.client_id orelse return false, client_id);
     }
 
     /// Whether the access token expires before `margin` from `now` has
@@ -228,6 +239,7 @@ pub const TokenSet = struct {
             .refresh_token = set.refresh_token,
             .scope = set.scope,
             .id_token = set.id_token,
+            .client_id = set.client_id,
         }, .{ .nulls = .omit }) catch return error.WriteFailed;
     }
 
@@ -248,6 +260,7 @@ pub const TokenSet = struct {
             .refresh_token = stored.refresh_token,
             .scope = stored.scope,
             .id_token = stored.id_token,
+            .client_id = stored.client_id,
         });
     }
 
@@ -258,6 +271,7 @@ pub const TokenSet = struct {
         refresh_token: ?[]const u8 = null,
         scope: ?[]const u8 = null,
         id_token: ?[]const u8 = null,
+        client_id: ?[]const u8 = null,
     };
 };
 
@@ -279,6 +293,8 @@ pub const ReadOptions = struct {
     /// Whether the request carried a DPoP proof: a `DPoP` token type is
     /// accepted then (RFC 9449 §5), and refused otherwise.
     dpop: bool = false,
+    /// The client that asked: the set's. Null when none did.
+    client_id: ?[]const u8 = null,
     max_bytes: aegis.units.Bytes(usize) = .literal("64KiB"),
 };
 
@@ -329,6 +345,7 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
         .refresh_token = wire.refresh_token orelse options.previous_refresh_token,
         .scope = wire.scope orelse options.requested_scope,
         .id_token = wire.id_token,
+        .client_id = options.client_id,
     }) };
 }
 
@@ -403,7 +420,7 @@ test "a token response that is not one is refused" {
 }
 
 test "a set is written for a store and read back" {
-    var set = try TokenSet.init(testing.allocator, .{ .access_token = "a\"b", .expires_at = 5, .scope = "s" });
+    var set = try TokenSet.init(testing.allocator, .{ .access_token = "a\"b", .expires_at = 5, .scope = "s", .client_id = "app" });
     defer set.deinit();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -414,6 +431,23 @@ test "a set is written for a store and read back" {
     try expect.equal(@as(?i64, 5), back.expires_at);
     try testing.expectEqualStrings("s", back.scope.?);
     try expect.equal(@as(?[]const u8, null), back.refresh_token);
+    try testing.expect(back.belongsTo("app"));
+}
+
+test "a set belongs to the client it names, and to none when it names none" {
+    var named = (try readResponse(testing.allocator, 200, "{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"client_id\":\"other\"}", .{ .now = .zero, .client_id = "app" })).tokens;
+    defer named.deinit();
+    // The client that asked, whatever the answer says of one.
+    try testing.expect(named.belongsTo("app"));
+    try testing.expect(!named.belongsTo("other"));
+    try testing.expect(!named.belongsTo("ap"));
+    var copy = try TokenSet.init(testing.allocator, named.borrow());
+    defer copy.deinit();
+    try testing.expect(copy.belongsTo("app"));
+    var unnamed = try TokenSet.read(testing.allocator, "{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"refresh_token\":\"r\"}");
+    defer unnamed.deinit();
+    try testing.expect(!unnamed.belongsTo("app"));
+    try testing.expect(!unnamed.belongsTo(""));
 }
 
 test "a set with a string JSON cannot hold is not written" {

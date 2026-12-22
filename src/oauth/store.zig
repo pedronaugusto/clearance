@@ -31,13 +31,13 @@ pub const SaveError = error{
 /// A store embeds one and finds itself from it by `@fieldParentPtr`
 /// (`Memory.store`).
 pub const TokenStore = struct {
-    loadFn: *const fn (s: *TokenStore, io: std.Io, gpa: std.mem.Allocator, key: []const u8) LoadError!?TokenSet,
+    loadFn: *const fn (s: *TokenStore, gpa: std.mem.Allocator, io: std.Io, key: []const u8) LoadError!?TokenSet,
     saveFn: *const fn (s: *TokenStore, io: std.Io, key: []const u8, set: *const TokenSet) SaveError!void,
     forgetFn: *const fn (s: *TokenStore, io: std.Io, key: []const u8) std.Io.Cancelable!void,
 
     /// The set kept under `key`, a copy the caller owns, or null.
-    pub fn load(s: *TokenStore, io: std.Io, gpa: std.mem.Allocator, key: []const u8) LoadError!?TokenSet {
-        return s.loadFn(s, io, gpa, key);
+    pub fn load(s: *TokenStore, gpa: std.mem.Allocator, io: std.Io, key: []const u8) LoadError!?TokenSet {
+        return s.loadFn(s, gpa, io, key);
     }
 
     /// Keeps a copy of `set` under `key`, replacing what was there.
@@ -78,7 +78,7 @@ pub const Memory = struct {
         m.* = undefined;
     }
 
-    fn load(s: *TokenStore, io: std.Io, gpa: std.mem.Allocator, key: []const u8) LoadError!?TokenSet {
+    fn load(s: *TokenStore, gpa: std.mem.Allocator, io: std.Io, key: []const u8) LoadError!?TokenSet {
         const m: *Memory = @fieldParentPtr("store", s);
         var order: Locks.Context = .{};
         var held = try m.sets.acquireOrdered(io, &order);
@@ -125,13 +125,13 @@ test "a memory store keeps copies by key, replaces them, and forgets them" {
     var memory: Memory = .init(gpa);
     defer memory.deinit();
     const s = &memory.store;
-    try expect.equal(@as(?TokenSet, null), try s.load(io, gpa, "https://rs.example/mcp"));
+    try expect.equal(@as(?TokenSet, null), try s.load(gpa, io, "https://rs.example/mcp"));
     {
         var set = try TokenSet.init(gpa, .{ .access_token = "a1", .refresh_token = "r1", .expires_at = 10 });
         defer set.deinit();
         try s.save(io, "https://rs.example/mcp", &set);
     }
-    var loaded = (try s.load(io, gpa, "https://rs.example/mcp")).?;
+    var loaded = (try s.load(gpa, io, "https://rs.example/mcp")).?;
     try std.testing.expectEqualStrings("r1", loaded.refresh_token.?);
     loaded.deinit();
     {
@@ -139,19 +139,19 @@ test "a memory store keeps copies by key, replaces them, and forgets them" {
         defer set.deinit();
         try s.save(io, "https://rs.example/mcp", &set);
     }
-    var replaced = (try s.load(io, gpa, "https://rs.example/mcp")).?;
+    var replaced = (try s.load(gpa, io, "https://rs.example/mcp")).?;
     try std.testing.expectEqualStrings("a2", replaced.access_token);
     try expect.equal(@as(?[]const u8, null), replaced.refresh_token);
     replaced.deinit();
     try s.forget(io, "https://rs.example/mcp");
     try s.forget(io, "never kept");
-    try expect.equal(@as(?TokenSet, null), try s.load(io, gpa, "https://rs.example/mcp"));
+    try expect.equal(@as(?TokenSet, null), try s.load(gpa, io, "https://rs.example/mcp"));
 }
 
 /// A store kept somewhere a wait can be canceled: forgetting is.
 const CanceledStore = struct {
     store: TokenStore = .{ .loadFn = load, .saveFn = save, .forgetFn = forget },
-    fn load(_: *TokenStore, _: std.Io, _: std.mem.Allocator, _: []const u8) LoadError!?TokenSet {
+    fn load(_: *TokenStore, _: std.mem.Allocator, _: std.Io, _: []const u8) LoadError!?TokenSet {
         return null;
     }
     fn save(_: *TokenStore, _: std.Io, _: []const u8, _: *const TokenSet) SaveError!void {}

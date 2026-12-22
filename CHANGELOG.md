@@ -12,10 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.AuthorizationFlow` and `oauth.DeviceFlow` keep the server, the client and the DPoP session they began with, borrowed until their last call. `AuthorizationFlow.begin` takes the client after the server, and `Begin.client_id` is gone; `Begin.dpop` is a `?*oauth.dpop.Session`, and `finish` proves the token request with it. `AuthorizationFlow.finish`, `verifyIdToken`, `verifyNestedIdToken`, `DeviceFlow.poll` and `DeviceFlow.wait` take no server and no client.
 - `oauth.AuthorizationFlow.push`, `finish`, `oauth.DeviceFlow.poll` and `wait` take `oauth.ExchangeOptions`, which has no `resources` and no `dpop`: the flow's own are sent. `oauth.DeviceFlow.begin` takes `BeginOptions`: the session, and the `ExchangeOptions` of its one request, whose `extra` it sends.
 - `oauth.bearer.Dpop.replay` has no default: write the replay set, or `null` for a resource that accepts a proof again within its life. `oauth.bearer.Principal.scheme` has none either.
+- `oauth.refresh` returns `error.WrongClient` for a set that names no client, or another than the one asking. Keep the set a grant returned, whole: a `oauth.TokenSet.Fields` built by hand names its client in `client_id`.
+- `oauth.TokenStore.load` and `loadFn` take `gpa` before `io`.
 
 ### Added
 
 - `oauth.bearer.Verifier.verify` and `grants`, the two halves of `check`: the token, its binding and its proof once per request, then the scopes any number of times, asking nothing of the network. `oauth.bearer.Principal.scheme` is what the token was presented as.
+- `oauth.TokenSet.client_id`, the client a grant gave the tokens to, written and read with the set, and `oauth.TokenSet.belongsTo`. `oauth.token.ReadOptions.client_id` is what a token response read by hand names.
 - `clearance.time.Span` and `clearance.time.wholeSeconds`: a `std.Io.Duration` in the whole seconds a token's dates are counted in.
 - `oauth.ExchangeOptions`, and the names `oauth.AuthorizationFlow.VerifyIdTokenError` and `VerifyNestedIdTokenError`.
 

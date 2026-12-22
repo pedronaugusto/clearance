@@ -82,6 +82,7 @@ pub fn requestToken(
         .requested_scope = read.requested_scope,
         .previous_refresh_token = read.previous_refresh_token,
         .dpop = options.dpop != null,
+        .client_id = if (client) |c| c.id else null,
         .max_bytes = options.max_bytes,
     });
 }
@@ -187,10 +188,13 @@ pub fn redeemIdJag(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, ser
     redemption.resources = &.{};
     var sent = try send(gpa, io, http, server, client, grant.redemption(), redemption);
     defer sent.answer.deinit();
-    return id_jag.readRedemption(gpa, sent.answer.status, sent.answer.body.expose(), grant, resource, .{ .now = sent.at, .max_bytes = options.max_bytes });
+    return id_jag.readRedemption(gpa, sent.answer.status, sent.answer.body.expose(), grant, resource, .{ .now = sent.at, .client_id = client.id, .max_bytes = options.max_bytes });
 }
 
 pub const RefreshError = TokenError || error{
+    /// The set names no client, or another than the one asking: a refresh
+    /// token is only ever sent for the client it was given to (RFC 6749 §6).
+    WrongClient,
     /// The set has no refresh token.
     NoRefreshToken,
     /// The set's tokens are bound to a DPoP key and the options carry no
@@ -199,9 +203,10 @@ pub const RefreshError = TokenError || error{
 };
 
 /// New tokens for `set`'s refresh token, asking for the scope it was
-/// granted (RFC 6749 §6: a refresh keeps the grant's scope). An answer
-/// without a refresh token keeps `set`'s.
+/// granted (RFC 6749 §6: a refresh keeps the grant's scope). `client` is
+/// the one `set` names. An answer without a refresh token keeps `set`'s.
 pub fn refresh(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, set: *const TokenSet, options: TokenOptions) RefreshError!token.Response {
+    if (!set.belongsTo(client.id)) return error.WrongClient;
     if (set.token_type == .dpop and options.dpop == null) return error.DpopRequired;
     const refresh_token = set.refresh_token orelse return error.NoRefreshToken;
     return requestToken(gpa, io, http, server, client, .{ .refresh_token = .{ .refresh_token = refresh_token } }, .{
@@ -767,7 +772,7 @@ pub const FreshError = RefreshError || store.LoadError || store.SaveError || err
 /// though, so a client of a server that ends the grant when a refresh token
 /// comes twice keeps to one call at a time per key.
 pub fn fresh(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, tokens: *store.TokenStore, key: []const u8, server: *const Server, client: Client, options: FreshOptions) FreshError!?TokenSet {
-    var set = (try tokens.load(io, gpa, key)) orelse return null;
+    var set = (try tokens.load(gpa, io, key)) orelse return null;
     errdefer set.deinit();
     while (true) {
         const now = std.Io.Clock.real.now(io);
@@ -784,7 +789,7 @@ pub fn fresh(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, tokens: *
                 if (e.code != .invalid_grant) return error.RefreshRefused;
                 // Spent by another task since it was read: what that task
                 // saved is the set to use, or to refresh in its turn.
-                if (try tokens.load(io, gpa, key)) |stored| {
+                if (try tokens.load(gpa, io, key)) |stored| {
                     var latest = stored;
                     if (latest.refresh_token == null or !std.mem.eql(u8, latest.refresh_token.?, sent)) {
                         set.deinit();

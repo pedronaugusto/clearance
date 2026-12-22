@@ -556,6 +556,7 @@ test "the code flow: PKCE, state, iss and the resource carried to the token endp
     defer set.deinit();
     try testing.expectEqualStrings("at1", set.access_token);
     try testing.expectEqualStrings("mcp", set.scope.?);
+    try testing.expect(set.belongsTo("app"));
 
     // A redirect forged for another state is refused before any request.
     try expect.failure(error.StateMismatch, flow.finish(gpa, io, &http, "http://127.0.0.1:9/cb?code=c0de&state=other", .{}));
@@ -570,6 +571,9 @@ test "the code flow: PKCE, state, iss and the resource carried to the token endp
     try testing.expectEqualStrings("rt2", refreshed.tokens.refresh_token.?);
     // The granted scope is kept when the answer names none.
     try testing.expectEqualStrings("mcp", refreshed.tokens.scope.?);
+    try testing.expect(refreshed.tokens.belongsTo("app"));
+    // Asked for by another client, it is refused before any request.
+    try expect.failure(error.WrongClient, oauth.refresh(gpa, io, &http, &server.value, .{ .id = "other" }, &set, .{}));
 }
 
 test "a pushed authorization request: the parameters pushed, the browser sent with the request_uri, the code redeemed" {
@@ -769,7 +773,7 @@ test "revocation: the refresh token revoked, then the store forgets it; a refusa
     try expect.equal(oauth.revocation.Response.revoked, try oauth.revoke(gpa, io, &http, &server.value, app, set.refresh_token.?, .refresh_token, .{}));
     try tokens.forget(io, "srv");
     try testing.expectEqualStrings("rt1", p.revoked);
-    try expect.equal(@as(?oauth.TokenSet, null), try tokens.load(io, gpa, "srv"));
+    try expect.equal(@as(?oauth.TokenSet, null), try tokens.load(gpa, io, "srv"));
 
     const unsupported = try oauth.revoke(gpa, io, &http, &server.value, app, "jwt-at", .access_token, .{});
     try expect.equal(oauth.errors.Code.unsupported_token_type, unsupported.refused.code);
@@ -975,7 +979,7 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
     try expect.equal(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
     const now_s = @divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s);
     {
-        var set = try oauth.TokenSet.init(gpa, .{ .access_token = "live", .refresh_token = "rt1", .expires_at = @intCast(now_s + 3600) });
+        var set = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "live", .refresh_token = "rt1", .expires_at = @intCast(now_s + 3600) });
         defer set.deinit();
         try tokens.save(io, key, &set);
     }
@@ -983,24 +987,24 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
     try testing.expectEqualStrings("live", live.access_token);
     live.deinit();
     {
-        var set = try oauth.TokenSet.init(gpa, .{ .access_token = "old", .refresh_token = "rt1", .expires_at = @intCast(now_s + 10), .scope = "mcp" });
+        var set = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "old", .refresh_token = "rt1", .expires_at = @intCast(now_s + 10), .scope = "mcp" });
         defer set.deinit();
         try tokens.save(io, key, &set);
     }
     var renewed = (try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{})).?;
     try testing.expectEqualStrings("at2", renewed.access_token);
     renewed.deinit();
-    var saved = (try tokens.load(io, gpa, key)).?;
+    var saved = (try tokens.load(gpa, io, key)).?;
     try testing.expectEqualStrings("rt2", saved.refresh_token.?);
     try testing.expectEqualStrings("mcp", saved.scope.?);
     saved.deinit();
     {
-        var set = try oauth.TokenSet.init(gpa, .{ .access_token = "old", .refresh_token = "spent", .expires_at = @intCast(now_s) });
+        var set = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "old", .refresh_token = "spent", .expires_at = @intCast(now_s) });
         defer set.deinit();
         try tokens.save(io, key, &set);
     }
     try expect.equal(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
-    try expect.equal(@as(?oauth.TokenSet, null), try tokens.load(io, gpa, key));
+    try expect.equal(@as(?oauth.TokenSet, null), try tokens.load(gpa, io, key));
 }
 
 /// A store in memory another task writes to, or that fails, or that takes
@@ -1015,9 +1019,9 @@ const Contended = struct {
     /// Set when a save begins, which then takes a while.
     saving: ?*Io.Event = null,
 
-    fn load(s: *oauth.TokenStore, io: Io, gpa: std.mem.Allocator, key: []const u8) oauth.store.LoadError!?oauth.TokenSet {
+    fn load(s: *oauth.TokenStore, gpa: std.mem.Allocator, io: Io, key: []const u8) oauth.store.LoadError!?oauth.TokenSet {
         const c: *Contended = @fieldParentPtr("store", s);
-        const set = try c.memory.store.load(io, gpa, key);
+        const set = try c.memory.store.load(gpa, io, key);
         if (c.other) |other| {
             c.other = null;
             c.memory.store.save(io, key, other) catch |err| {
@@ -1064,20 +1068,20 @@ test "tokens another task renewed first are used and kept" {
     defer memory.deinit();
     const key = "https://rs.example/mcp";
     const now_s = @divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s);
-    var old = try oauth.TokenSet.init(gpa, .{ .access_token = "old", .refresh_token = "rt1", .expires_at = @intCast(now_s) });
+    var old = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "old", .refresh_token = "rt1", .expires_at = @intCast(now_s) });
     defer old.deinit();
     p.refresh_token = "rt2";
 
     // The other task's tokens, live, then themselves due for a refresh.
     for ([_]struct { []const u8, i64 }{ .{ "at-other", 3600 }, .{ "at2", 0 } }) |row| {
         try memory.store.save(io, key, &old);
-        var other = try oauth.TokenSet.init(gpa, .{ .access_token = "at-other", .refresh_token = "rt2", .expires_at = @as(i64, @intCast(now_s)) + row[1] });
+        var other = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "at-other", .refresh_token = "rt2", .expires_at = @as(i64, @intCast(now_s)) + row[1] });
         defer other.deinit();
         var contended: Contended = .{ .memory = &memory, .other = &other };
         var set = (try oauth.fresh(gpa, io, &http, &contended.store, key, &server.value, .{ .id = "app" }, .{})).?;
         defer set.deinit();
         try testing.expectEqualStrings(row[0], set.access_token);
-        var kept = (try memory.store.load(io, gpa, key)).?;
+        var kept = (try memory.store.load(gpa, io, key)).?;
         defer kept.deinit();
         try testing.expectEqualStrings("rt2", kept.refresh_token.?);
     }
@@ -1097,7 +1101,7 @@ test "renewed tokens are saved through a cancel, and handed over when the store 
     defer memory.deinit();
     const key = "https://rs.example/mcp";
     const now_s = @divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s);
-    var old = try oauth.TokenSet.init(gpa, .{ .access_token = "old", .refresh_token = "rt1", .expires_at = @intCast(now_s) });
+    var old = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "old", .refresh_token = "rt1", .expires_at = @intCast(now_s) });
     defer old.deinit();
 
     try memory.store.save(io, key, &old);
@@ -1119,7 +1123,7 @@ test "renewed tokens are saved through a cancel, and handed over when the store 
     var set = (try running.cancel(io)).?;
     defer set.deinit();
     try testing.expectEqualStrings("at2", set.access_token);
-    var kept = (try memory.store.load(io, gpa, key)).?;
+    var kept = (try memory.store.load(gpa, io, key)).?;
     defer kept.deinit();
     try testing.expectEqualStrings("rt2", kept.refresh_token.?);
 }
@@ -1589,6 +1593,7 @@ test "enterprise-managed authorization: the user's ID token exchanged for an ID-
     defer set.deinit();
     try testing.expectEqualStrings("ema-at", set.access_token);
     try testing.expectEqualStrings("files:read", set.scope.?);
+    try testing.expect(set.belongsTo("mcp-client"));
     // The server gave a refresh token anyway; it is not kept.
     try expect.equal(@as(?[]const u8, null), set.refresh_token);
 
@@ -1652,6 +1657,8 @@ test "a workload's JWT as the grant, with no client; a refusal is the server's a
     var ok = try oauth.jwtBearer(gpa, io, &http, &as.value, null, workload.written(), null, .{});
     defer ok.tokens.deinit();
     try testing.expectEqualStrings("wif-at", ok.tokens.access_token);
+    // Asked for by no client, the tokens name none.
+    try expect.equal(@as(?[]const u8, null), ok.tokens.client_id);
     const before = blk: {
         p.mutex.lockUncancelable(io);
         defer p.mutex.unlock(io);

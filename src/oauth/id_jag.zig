@@ -235,6 +235,7 @@ pub fn readRedemption(gpa: std.mem.Allocator, status: u16, body: []const u8, gra
     var response = try token.readResponse(gpa, status, body, .{
         .now = options.now,
         .requested_scope = grant.scope,
+        .client_id = options.client_id,
         .max_bytes = options.max_bytes,
     });
     const set = switch (response) {
@@ -460,12 +461,13 @@ test "an ID-JAG for anything else is refused" {
 test "the redemption's access token: for the resource, no more scope than the ID-JAG, no refresh token kept" {
     var granted = (try readWith(good, typ, "", asked)).granted;
     defer granted.deinit();
-    const options: token.ReadOptions = .{ .now = now };
+    const options: token.ReadOptions = .{ .now = now, .client_id = "mcp-client" };
     var narrowed = try readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"expires_in\":60,\"refresh_token\":\"rt\",\"resource\":\"https://mcp.example/mcp\"}", &granted, asked.resource, options);
     defer narrowed.tokens.deinit();
     try testing.expectEqualStrings("at", narrowed.tokens.access_token);
     // The ID-JAG's scope when the answer names none.
     try testing.expectEqualStrings("files:read", narrowed.tokens.scope.?);
+    try testing.expect(narrowed.tokens.belongsTo("mcp-client"));
     try expect.equal(@as(?[]const u8, null), narrowed.tokens.refresh_token);
     try expect.failure(error.WrongScope, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"scope\":\"files:read admin\"}", &granted, asked.resource, options));
     try expect.failure(error.WrongResource, readRedemption(testing.allocator, 200, "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"resource\":[\"https://mcp.example/mcp\",\"x\"]}", &granted, asked.resource, options));
