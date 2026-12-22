@@ -91,7 +91,8 @@ pub const ReadError = error{
     TooLarge,
     /// A success that is not a device authorization: not a JSON object, a
     /// required member missing or of the wrong type, a member twice, a code
-    /// with control bytes, a verification URI that is not HTTPS.
+    /// or a verification URI with control characters, a verification URI
+    /// that is not HTTPS.
     InvalidResponse,
     /// Neither a success nor an OAuth error body.
     UnexpectedStatus,

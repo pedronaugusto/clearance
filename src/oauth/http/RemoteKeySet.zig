@@ -4,9 +4,8 @@
 //! task at a time. While it fetches, the old set serves every other asking
 //! for a grace past its expiry; one with no set to use, or with a key the
 //! set lacks, waits for that fetch. A failed fetch keeps the old set for the
-//! same grace, so a key server that fails or never answers costs no tokens
-//! while it lasts, and a flood of unknown `kid`s costs one fetch per
-//! cooldown.
+//! same grace, so a key server that fails costs no tokens while it lasts,
+//! and a flood of unknown `kid`s costs one fetch per cooldown.
 //!
 //! The keys are handed out as a `Lease` on the set as it was: a fetch
 //! replaces the set, and the old one is freed when its last lease is
@@ -47,7 +46,9 @@ pub const Options = struct {
     /// answer.
     stale_if_error: Duration = .literal("1h"),
     /// With no timeout here nor on the client, a key server that never
-    /// answers holds the one task that fetches until its cancel.
+    /// answers holds the task that fetches until its cancel, and with it
+    /// every task that waits for that fetch: one with no set to use, or with
+    /// a key the set lacks.
     fetch: fetch.Options = .{},
 };
 
