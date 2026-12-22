@@ -135,5 +135,7 @@ test "a bearer token's principal says so, and its missing scopes are a Bearer ch
 }
 
 test "a DPoP resource says whether it stops replay" {
-    try testing.expect(comptime (std.meta.fieldInfo(bearer.Dpop, .replay).attrs.default_value_ptr == null));
+    const fields = @typeInfo(bearer.Dpop).@"struct";
+    const replay = std.meta.fieldIndex(bearer.Dpop, "replay").?;
+    try testing.expect(comptime (fields.field_attrs[replay].default_value_ptr == null));
 }
