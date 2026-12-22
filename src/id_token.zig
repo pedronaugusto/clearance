@@ -135,6 +135,7 @@ fn checked(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expect
             error.WrongType => .type,
             error.WrongAudience => .audience,
             error.InvalidClaims => .claims,
+            error.ScratchTooSmall => .scratch,
             error.TooOld => .too_old,
             else => .claims,
         };
@@ -150,9 +151,13 @@ fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected
     if (time.NumericDate.fromRaw(verified.registered.iat.?).compare(today.saturatingAdd(leeway)) == .gt) return error.TooOld;
 
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
-    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
+    // `jwt.verify` refused a claim named twice: nothing to look for again.
+    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true, .duplicates = .last }, .{
         .limits = .{ .depth = 32 },
-    }) catch return error.InvalidClaims;
+    }) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidClaims,
+    };
     var id: Claims = .{ .nonce = wire.nonce, .azp = wire.azp, .at_hash = wire.at_hash, .acr = wire.acr };
     if (wire.auth_time) |raw| id.auth_time = try jwt.numericDate(raw.bytes);
 

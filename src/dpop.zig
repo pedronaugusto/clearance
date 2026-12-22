@@ -182,6 +182,7 @@ pub fn verifyProof(io: std.Io, proof: []const u8, expected: Expected, now: std.I
             error.WrongAccessToken => .binding,
             error.UseNonce => .nonce,
             error.Replayed, error.ReplayFull => .replay,
+            error.ScratchTooSmall => .scratch,
             else => .none,
         };
         return err;
@@ -219,7 +220,10 @@ fn verifyChecked(io: std.Io, proof: []const u8, expected: Expected, now: std.Io.
     var claims_arena: std.heap.FixedBufferAllocator = .init(verified.rest);
     const claims = strand.json.parseLeaky(WireClaims, claims_arena.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
-    }) catch return error.InvalidClaims;
+    }) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidClaims,
+    };
     const jti = claims.jti orelse return error.MissingClaim;
     const htm = claims.htm orelse return error.MissingClaim;
     const htu = claims.htu orelse return error.MissingClaim;

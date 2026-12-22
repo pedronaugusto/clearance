@@ -124,7 +124,10 @@ pub fn readAuthorization(gpa: std.mem.Allocator, status: u16, body: []const u8, 
     defer scratch.deinit();
     const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
-    }) catch return error.InvalidResponse;
+    }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidResponse,
+    };
     if (wire.device_code.len == 0) return error.InvalidResponse;
     if (!printable(wire.user_code)) return error.InvalidResponse;
     // Shown to a person: a link elsewhere than HTTPS is no place to send them.

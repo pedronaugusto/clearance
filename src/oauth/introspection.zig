@@ -101,7 +101,10 @@ pub fn readResponse(arena: std.mem.Allocator, status: u16, body: []const u8, opt
     var i: Introspection = .{ .active = true, .bound = wire.cnf != null };
     if (wire.cnf) |raw| {
         const Confirmation = struct { jkt: ?[]const u8 = null, @"x5t#S256": ?[]const u8 = null };
-        const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }, opts) catch return error.InvalidResponse;
+        const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }, opts) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.InvalidResponse,
+        };
         i.jkt = digest(c.jkt);
         i.x5t_s256 = digest(c.@"x5t#S256");
     }
@@ -111,8 +114,12 @@ pub fn readResponse(arena: std.mem.Allocator, status: u16, body: []const u8, opt
     if (wire.aud) |raw| {
         if (raw.parse([]const u8, arena, .{ .ignore_unknown_fields = true }, opts)) |one| {
             i.aud = try arena.dupe([]const u8, &.{one});
-        } else |_| {
-            i.aud = raw.parse([]const []const u8, arena, .{ .ignore_unknown_fields = true }, opts) catch return error.InvalidResponse;
+        } else |not_one| {
+            if (not_one == error.OutOfMemory) return error.OutOfMemory;
+            i.aud = raw.parse([]const []const u8, arena, .{ .ignore_unknown_fields = true }, opts) catch |err| return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => error.InvalidResponse,
+            };
         }
     }
     return .{ .introspected = i };

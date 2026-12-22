@@ -249,7 +249,10 @@ pub fn readRedemption(gpa: std.mem.Allocator, status: u16, body: []const u8, gra
         defer scratch.deinit();
         const wire = strand.json.parseLeaky(RedemptionWire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
             .limits = .{ .depth = 16 },
-        }) catch return error.InvalidResponse;
+        }) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.InvalidResponse,
+        };
         if (wire.resource) |r| if (!soleResource(scratch.allocator(), r, resource)) return error.WrongResource;
         if (wire.authorization_details) |details| if (!emptyList(details)) return error.AuthorizationDetails;
     }

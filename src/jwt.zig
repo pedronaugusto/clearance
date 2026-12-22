@@ -145,10 +145,12 @@ pub const NestedError = jwe.DecryptError || error{
 pub const NestedVerifyError = VerifyError || NestedError;
 
 /// Verifies a JWT and reads its claims into `Claims` (a struct, or `void`).
-/// `now` is the time the checks are made at. Strings borrow from `scratch`,
-/// which holds at least `jws.scratchLength(token.len)` bytes, and from the
-/// keys. A compact JWE is refused (`Encrypted`): a nested JWT is
-/// `verifyNested`'s.
+/// `now` is the time the checks are made at. Strings borrow from `scratch`
+/// and from the keys. `jws.scratchLength(token.len)` bytes of scratch hold any
+/// token's claims read into numbers, strings and arrays of strings; a claims
+/// type that takes more for its text (a slice of records) needs a longer
+/// buffer, and one that ran out is `ScratchTooSmall`. A compact JWE is
+/// refused (`Encrypted`): a nested JWT is `verifyNested`'s.
 pub fn verify(comptime Claims: type, token: []const u8, keys: []const Key, validation: Validation, now: std.Io.Timestamp, scratch: []u8) VerifyError!Verified(Claims) {
     var diagnostics: jws.Diagnostics = .{};
     defer if (validation.diagnostics) |d| {
@@ -201,6 +203,7 @@ fn verifySigned(comptime Claims: type, signed: []const u8, keys: []const Key, va
             error.NotYetValid => .not_yet_valid,
             error.TooOld => .too_old,
             error.MissingClaim => .required,
+            error.ScratchTooSmall => .scratch,
         };
         return err;
     };
@@ -309,7 +312,7 @@ pub fn inspect(comptime Claims: type, token: []const u8, inspection: Inspection,
     return .{ .header = header, .registered = read.registered, .claims = read.claims, .rest = read.rest };
 }
 
-const ClaimsError = error{ InvalidClaims, WrongType, WrongIssuer, WrongAudience, WrongSubject, Expired, NotYetValid, TooOld, MissingClaim };
+const ClaimsError = error{ InvalidClaims, WrongType, WrongIssuer, WrongAudience, WrongSubject, Expired, NotYetValid, TooOld, MissingClaim, ScratchTooSmall };
 
 fn ReadClaims(comptime Claims: type) type {
     return struct { registered: Registered, claims: Claims, rest: []u8 };
@@ -323,7 +326,13 @@ fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest
     var fixed: std.heap.FixedBufferAllocator = .init(rest);
     const arena = fixed.allocator();
     const options: strand.json.ParseOptions = .{ .limits = .{ .depth = 32 } };
-    const wire = strand.json.parseLeaky(WireRegistered, arena, payload, .{ .ignore_unknown_fields = true }, options) catch return error.InvalidClaims;
+    const wire = strand.json.parseLeaky(WireRegistered, arena, payload, .{ .ignore_unknown_fields = true }, options) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidClaims,
+    };
+    // Each raw claim is the payload's own text: what the parse kept beside
+    // them, the other members' names, is not needed again.
+    fixed.reset();
     const registered = try readRegistered(arena, wire);
     try checkRegistered(registered, inspection, now);
     // What a parse accepts is fixed when it compiles: both readings are, and
@@ -331,7 +340,10 @@ fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest
     const claims: Claims = if (Claims == void) {} else (if (inspection.ignore_unknown_claims)
         strand.json.parseLeaky(Claims, arena, payload, .{ .ignore_unknown_fields = true }, options)
     else
-        strand.json.parseLeaky(Claims, arena, payload, .{}, options)) catch return error.InvalidClaims;
+        strand.json.parseLeaky(Claims, arena, payload, .{}, options)) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidClaims,
+    };
     return .{ .registered = registered, .claims = claims, .rest = rest[fixed.end_index..] };
 }
 
@@ -343,7 +355,10 @@ fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Re
     const opts: strand.json.ParseOptions = .{};
     var r: Registered = .{};
     inline for (.{ "iss", "sub", "jti" }) |name| {
-        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, .{}, opts) catch return error.InvalidClaims;
+        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, .{}, opts) catch |err| return switch (err) {
+            error.OutOfMemory => error.ScratchTooSmall,
+            else => error.InvalidClaims,
+        };
     }
     inline for (.{ "exp", "nbf", "iat" }) |name| {
         if (present(@field(wire, name))) @field(r, name) = try numericDate(@field(wire, name).bytes);
@@ -352,11 +367,15 @@ fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Re
         const raw = wire.aud;
         r.aud.present = true;
         if (raw.parse([]const u8, arena, .{}, opts)) |one| {
-            const values = arena.alloc([]const u8, 1) catch return error.InvalidClaims;
+            const values = arena.alloc([]const u8, 1) catch return error.ScratchTooSmall;
             values[0] = one;
             r.aud.values = values;
-        } else |_| {
-            r.aud.values = raw.parse([]const []const u8, arena, .{}, opts) catch return error.InvalidClaims;
+        } else |not_one| {
+            if (not_one == error.OutOfMemory) return error.ScratchTooSmall;
+            r.aud.values = raw.parse([]const []const u8, arena, .{}, opts) catch |err| return switch (err) {
+                error.OutOfMemory => error.ScratchTooSmall,
+                else => error.InvalidClaims,
+            };
         }
     }
     return r;

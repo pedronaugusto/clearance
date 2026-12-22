@@ -200,28 +200,31 @@ pub const VerifyError = error{
     /// The chosen key is shorter than the algorithm allows.
     WeakKey,
     InvalidSignature,
-    /// The scratch buffer is shorter than `scratchLength(token)`.
+    /// The scratch buffer ran out: `scratchLength(token.len)` bytes hold any
+    /// token of that length.
     ScratchTooSmall,
 };
 
-/// How much scratch `verify` needs for a token this long: room for its
-/// decoded parts and the header's values.
+/// How much scratch reading a token this long takes at most: its decoded
+/// parts, the header's values, and a JWT's claims, whose strings and arrays
+/// of strings, and the names of the members nobody asked for, may take
+/// several times their text. A shorter buffer serves a token that fits it.
 pub fn scratchLength(token_len: usize) usize {
-    return token_len + 1024;
+    return 10 * token_len + 1024;
 }
 
-/// How much scratch `verify` needs for a token this long whose payload of
-/// `payload_len` bytes was sent apart (`Options.detached_payload`): its
-/// signing input is built there too.
+/// How much scratch `verify` takes at most for a token this long whose
+/// payload of `payload_len` bytes was sent apart
+/// (`Options.detached_payload`): its signing input is built there too.
 pub fn scratchLengthDetached(token_len: usize, payload_len: usize) usize {
     return scratchLength(token_len) + token_len + 1 + base64url.encodedLength(payload_len);
 }
 
-/// How much scratch `verifyJson` needs for a document this long (and a
-/// detached payload this long, or 0): the document read, then each
+/// How much scratch `verifyJson` takes at most for a document this long (and
+/// a detached payload this long, or 0): the document read, then each
 /// signature's parts and signing input.
 pub fn scratchLengthJson(document_len: usize, payload_len: usize) usize {
-    return 4 * document_len + 2 * base64url.encodedLength(payload_len) + 4096;
+    return 10 * document_len + 2 * base64url.encodedLength(payload_len) + 4096;
 }
 
 /// Verifies a compact JWS against `keys`: the header's `alg` must be one the
@@ -256,14 +259,9 @@ fn checkOf(err: VerifyError, found: Check) Check {
 
 fn verifyParts(token: []const u8, keys: []const Key, options: Options, scratch: []u8, diagnostics: *Diagnostics) VerifyError!Verified {
     const parts = try split(token, options.max_bytes);
-    if (scratch.len < compactScratch(token.len, options)) return error.ScratchTooSmall;
     var rest = scratch;
     const read = try readSigned(.{ .protected = parts.header, .payload = parts.payload, .signature = parts.signature, .signing_input = parts.signing_input }, options, &rest, diagnostics);
     return verifyRead(read, null, keys, options, rest, diagnostics);
-}
-
-fn compactScratch(token_len: usize, options: Options) usize {
-    return if (options.detached_payload) |d| scratchLengthDetached(token_len, d.len) else scratchLength(token_len);
 }
 
 /// A read signature verified with the key its headers choose among `keys`.
@@ -309,7 +307,6 @@ pub fn verifyKey(token: []const u8, key: *const Key, options: Options, scratch: 
 
 fn verifyOne(token: []const u8, key: *const Key, options: Options, scratch: []u8, diagnostics: *Diagnostics) VerifyError!Verified {
     const parts = try split(token, options.max_bytes);
-    if (scratch.len < compactScratch(token.len, options)) return error.ScratchTooSmall;
     var rest = scratch;
     const read = try readSigned(.{ .protected = parts.header, .payload = parts.payload, .signature = parts.signature, .signing_input = parts.signing_input }, options, &rest, diagnostics);
     const alg = try allowed(read.wire.alg, options, diagnostics);
@@ -352,7 +349,10 @@ fn readSigned(piece: Piece, options: Options, rest: *[]u8, diagnostics: *Diagnos
     var fixed: std.heap.FixedBufferAllocator = .init(rest.*);
     const wire = strand.json.parseLeaky(WireHeader, fixed.allocator(), header_bytes, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
-    }) catch return error.InvalidHeader;
+    }) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidHeader,
+    };
     rest.* = rest.*[fixed.end_index..];
     const encoded = try checkCritical(wire, options.unencoded);
     var payload_text = piece.payload;
@@ -422,7 +422,6 @@ pub const InspectError = ReadError || error{
 pub fn inspect(token: []const u8, max_bytes: Bytes, scratch: []u8) InspectError!Inspected {
     var diagnostics: Diagnostics = .{};
     const parts = try split(token, max_bytes);
-    if (scratch.len < scratchLength(token.len)) return error.ScratchTooSmall;
     var rest = scratch;
     const read = try readSigned(.{ .protected = parts.header, .payload = parts.payload, .signature = parts.signature, .signing_input = parts.signing_input }, .{ .algorithms = &.{}, .max_bytes = max_bytes }, &rest, &diagnostics);
     if (read.wire.alg.len == 0 or std.ascii.eqlIgnoreCase(read.wire.alg, "none") or read.signature.len == 0) return error.Unsigned;
@@ -482,20 +481,25 @@ const WireDocument = struct {
 
 /// A top-level member only the flattened syntax reads, as the JSON string it
 /// must be there.
-fn flatString(arena: std.mem.Allocator, member: ?strand.json.Raw) error{Malformed}!?[]const u8 {
+fn flatString(arena: std.mem.Allocator, member: ?strand.json.Raw) error{ Malformed, ScratchTooSmall }!?[]const u8 {
     const raw = member orelse return null;
-    return strand.json.parseLeaky([]const u8, arena, raw.bytes, .{}, .{}) catch error.Malformed;
+    return strand.json.parseLeaky([]const u8, arena, raw.bytes, .{}, .{}) catch |err| switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.Malformed,
+    };
 }
 
 fn verifyJsonChecked(document: []const u8, keys: []const Key, options: Options, scratch: []u8, diagnostics: *Diagnostics) VerifyError!Verified {
     if (options.max_bytes.compare(.fromRaw(document.len)) == .lt) return error.TooLarge;
-    if (scratch.len < scratchLengthJson(document.len, if (options.detached_payload) |d| d.len else 0)) return error.ScratchTooSmall;
     var fixed: std.heap.FixedBufferAllocator = .init(scratch);
     const wire = strand.json.parseLeaky(WireDocument, fixed.allocator(), document, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
-    }) catch {
-        diagnostics.check = .shape;
-        return error.Malformed;
+    }) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => blk: {
+            diagnostics.check = .shape;
+            break :blk error.Malformed;
+        },
     };
     // `signatures` selects the general syntax (RFC 7515 §7.2.2 has no such
     // member), which reads only §7.2.1's members: a top-level `protected`,
@@ -537,11 +541,13 @@ fn verifyJsonChecked(document: []const u8, keys: []const Key, options: Options, 
     return refusal.?;
 }
 
-/// How much a refusal says: a signature that failed says most, then a key
-/// too weak, then a header that breaks the rules, then no key for it, then
-/// an algorithm not allowed.
+/// How much a refusal says: a buffer that ran out says most (a signature was
+/// left unread), then a signature that failed, then a key too weak, then a
+/// header that breaks the rules, then no key for it, then an algorithm not
+/// allowed.
 fn rank(err: VerifyError) u8 {
     return switch (err) {
+        error.ScratchTooSmall => 6,
         error.InvalidSignature => 5,
         error.WeakKey => 4,
         error.InvalidHeader, error.UnsupportedCritical, error.Malformed => 3,

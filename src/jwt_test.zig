@@ -97,6 +97,34 @@ test "custom claims read into the caller's type; a claims type that does not fit
     try expect.equal(jws.Check.claims, diagnostics.check);
 }
 
+test "claims of strings, their arrays and many unread members fit the scratch asked for; a buffer that runs out is named" {
+    var claims: std.Io.Writer.Allocating = .init(gpa);
+    defer claims.deinit();
+    try claims.writer.writeAll("{\"exp\":1800000000,\"aud\":[\"api\"");
+    for (0..100) |i| try claims.writer.print(",\"a{d}\"", .{i});
+    try claims.writer.writeAll("],\"roles\":[\"r\"");
+    for (1..200) |i| try claims.writer.print(",\"r{d}\"", .{i});
+    try claims.writer.writeByte(']');
+    for (0..100) |i| try claims.writer.print(",\"m{d}\":0", .{i});
+    try claims.writer.writeByte('}');
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try token(&out, claims.written(), "JWT");
+    const scratch = try gpa.alloc(u8, jws.scratchLength(out.written().len));
+    defer gpa.free(scratch);
+    const Claims = struct { roles: []const []const u8 };
+    const v: jwt.Validation = .{ .algorithms = &.{.hs256}, .audience = "a99" };
+    const verified = try jwt.verify(Claims, out.written(), &keys, v, now, scratch);
+    try expect.equal(@as(usize, 200), verified.claims.roles.len);
+    try std.testing.expectEqualStrings("r199", verified.claims.roles[199]);
+    try expect.equal(@as(usize, 101), verified.registered.aud.values.len);
+    var diagnostics: jws.Diagnostics = .{};
+    var told = v;
+    told.diagnostics = &diagnostics;
+    try expect.failure(error.ScratchTooSmall, jwt.verify(Claims, out.written(), &keys, told, now, scratch[0 .. out.written().len + 1024]));
+    try expect.equal(jws.Check.scratch, diagnostics.check);
+}
+
 test "inspect checks type and claims as verify does, with no key and any signature" {
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
@@ -137,6 +165,22 @@ test "a nested JWT is verifyNested's alone: verify refuses a JWE by name, and ve
     const decryption: jwt.Decryption = .{ .keys = &.{.{ .material = .{ .secret = &kek } }}, .options = .{ .key_algorithms = &.{.a128kw}, .encryptions = &.{.a128gcm} } };
     var scratch: [jwe.scratchLength(4096)]u8 = undefined;
     _ = try jwt.verifyNested(void, std.testing.io, sealed.written(), decryption, &keys, base, now, &scratch);
+    // The length `decrypt` asks for holds the claims of the token inside too.
+    var claims: std.Io.Writer.Allocating = .init(gpa);
+    defer claims.deinit();
+    try claims.writer.writeAll("{\"exp\":1700000001");
+    for (0..1100) |i| try claims.writer.print(",\"m{d}\":0", .{i});
+    try claims.writer.writeByte('}');
+    var many: std.Io.Writer.Allocating = .init(gpa);
+    defer many.deinit();
+    try token(&many, claims.written(), "JWT");
+    var sealed_many: std.Io.Writer.Allocating = .init(gpa);
+    defer sealed_many.deinit();
+    try jwe.encrypt(gpa, std.testing.io, &sealed_many.writer, .{ .enc = .a128gcm, .cty = "JWT" }, many.written(), &.{.{ .alg = .a128kw, .key = .{ .key = Key.hmac(&kek) } }}, .compact, .{});
+    const room = try gpa.alloc(u8, jwe.scratchLength(sealed_many.written().len));
+    defer gpa.free(room);
+    const read = try jwt.verifyNested(struct { m1099: u32 }, std.testing.io, sealed_many.written(), decryption, &keys, base, now, room);
+    try expect.equal(@as(u32, 0), read.claims.m1099);
     // No downgrade where encryption is expected.
     try expect.failure(error.NotEncrypted, jwt.verifyNested(void, std.testing.io, signed.written(), decryption, &keys, base, now, &scratch));
     // A JWE handed to `verify` is named for the call that reads it.

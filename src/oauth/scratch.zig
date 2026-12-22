@@ -4,10 +4,11 @@
 const std = @import("std");
 const aegis = @import("aegis");
 
-/// What reading `length` bytes of JSON that may hold secrets can take: its
-/// unescaped strings and the parser's own bookkeeping.
+/// What reading `length` bytes of JSON that may hold secrets takes at most:
+/// its unescaped strings, and the names of the members nobody asked for,
+/// which the parser keeps to refuse one given twice.
 pub fn scratchLength(length: usize) usize {
-    return length * 2 + 4096;
+    return length * 10 + 4096;
 }
 
 /// Where a response is parsed: on the stack when it is small (a token

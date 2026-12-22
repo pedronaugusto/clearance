@@ -127,8 +127,6 @@ pub fn readEncryptedResponse(comptime Claims: type, io: std.Io, arena: std.mem.A
     const nested = jwt.decryptNested(io, std.mem.trim(u8, body, " \t\r\n"), decryption, scratch, &diagnostics) catch |err| return switch (err) {
         error.NotEncrypted => error.WrongForm,
         error.TooLarge => error.TooLarge,
-        // unreachable: the scratch is the length `decrypt` asks for
-        error.ScratchTooSmall => unreachable,
         else => error.InvalidEncryption,
     };
     return readContent(Claims, arena, nested.content, nested.rest, expected, options);
@@ -162,7 +160,7 @@ fn readContent(comptime Claims: type, arena: std.mem.Allocator, content: []const
             error.InvalidClaims => return error.InvalidResponse,
             else => return error.InvalidSignature,
         };
-        return readSigned(Claims, token, expected, signed, audience, options, scratch);
+        return readSigned(Claims, arena, token, expected, signed, audience, options, scratch);
     }
     const options_json: strand.json.ParseOptions = .{ .limits = .{ .depth = 16 } };
     const owned = try arena.dupe(u8, content);
@@ -180,9 +178,10 @@ fn readContent(comptime Claims: type, arena: std.mem.Allocator, content: []const
 }
 
 /// A signed answer: verified with the keys, for `audience` when it names
-/// one, its `iss` the issuer when present, its `sub` the expected one.
-fn readSigned(comptime Claims: type, token: []const u8, expected: Expected, signed: Expected.Signed, audience: ?[]const u8, options: ReadOptions, scratch: []u8) ReadError!Response(Claims) {
-    const verified = jwt.verify(Claims, token, signed.keys, .{
+/// one, its `iss` the issuer when present, its `sub` the expected one; then
+/// its claims read into the arena, which holds them whatever `Claims` takes.
+fn readSigned(comptime Claims: type, arena: std.mem.Allocator, token: []const u8, expected: Expected, signed: Expected.Signed, audience: ?[]const u8, options: ReadOptions, scratch: []u8) ReadError!Response(Claims) {
+    const verified = jwt.verify(void, token, signed.keys, .{
         .algorithms = signed.algorithms,
         .audience = audience,
         .required = .{ .exp = false, .sub = true },
@@ -193,7 +192,11 @@ fn readSigned(comptime Claims: type, token: []const u8, expected: Expected, sign
     };
     if (verified.registered.iss) |iss| if (!std.mem.eql(u8, iss, signed.issuer)) return error.InvalidSignature;
     if (!std.mem.eql(u8, verified.registered.sub.?, expected.subject)) return error.WrongSubject;
-    return .{ .claims = verified.claims };
+    const claims = strand.json.parseLeaky(Claims, arena, verified.payload, .{ .ignore_unknown_fields = true }, .{ .limits = .{ .depth = 32 } }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidResponse,
+    };
+    return .{ .claims = claims };
 }
 
 const testing = std.testing;
@@ -302,4 +305,13 @@ test "an encrypted answer is decrypted: its content the claims, or the signed JW
     // `readEncryptedResponse`'s.
     try expect.failure(error.WrongForm, readResponse(Standard, a, 200, "application/jwt", &.{}, sealed, both, .{}));
     try expect.failure(error.InvalidEncryption, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, try seal(a, signed.written(), "JWT", &elsewhere), encrypted, both, .{}));
+    // A header of members nobody asked for is read as any other.
+    var header: std.Io.Writer.Allocating = .init(a);
+    try header.writer.writeAll("{\"alg\":\"A256KW\",\"enc\":\"A256GCM\"");
+    for (0..3000) |i| try header.writer.print(",\"m{d}\":0", .{i});
+    try header.writer.writeByte('}');
+    var many: std.Io.Writer.Allocating = .init(a);
+    try clearance.base64url.encode(&many.writer, header.written());
+    try many.writer.writeAll(".AAAA.AAAA.AAAA.AAAA");
+    try expect.failure(error.InvalidEncryption, readEncryptedResponse(Standard, testing.io, a, 200, "application/jwt", &.{}, many.written(), encrypted, plain, .{}));
 }

@@ -120,14 +120,20 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
         .diagnostics = &diagnostics,
     }, now, scratch);
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
-    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
+    // `jwt.verify` refused a claim named twice: nothing to look for again.
+    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true, .duplicates = .last }, .{
         .limits = .{ .depth = 32 },
-    }) catch {
-        diagnostics.check = .claims;
-        return error.InvalidClaims;
+    }) catch |err| {
+        const ran_out = err == error.OutOfMemory;
+        diagnostics.check = if (ran_out) .scratch else .claims;
+        return if (ran_out) error.ScratchTooSmall else error.InvalidClaims;
     };
     checkBinding(fixed.allocator(), wire.cnf, expected.binding) catch |err| {
-        diagnostics.check = if (err == error.InvalidClaims) .claims else .binding;
+        diagnostics.check = switch (err) {
+            error.InvalidClaims => .claims,
+            error.ScratchTooSmall => .scratch,
+            error.BoundToken, error.WrongBinding => .binding,
+        };
         return err;
     };
     var access: Claims = .{
@@ -146,9 +152,12 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
 }
 
 /// Holds a token's `cnf` to what the request proved.
-fn checkBinding(arena: std.mem.Allocator, cnf: ?strand.json.Raw, binding: Binding) error{ BoundToken, WrongBinding, InvalidClaims }!void {
+fn checkBinding(arena: std.mem.Allocator, cnf: ?strand.json.Raw, binding: Binding) error{ BoundToken, WrongBinding, InvalidClaims, ScratchTooSmall }!void {
     const raw = cnf orelse return holds(binding, null, null, false);
-    const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }, .{}) catch return error.InvalidClaims;
+    const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }, .{}) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidClaims,
+    };
     const jkt = hash(c.jkt);
     const x5t = hash(c.@"x5t#S256");
     // A member that is no SHA-256 binds the token to nothing a request can
@@ -252,6 +261,30 @@ test "a bound token passes only with the binding the request proved" {
     try expect.failure(error.BoundToken, checkBound(head ++ ",\"cnf\":{\"jkt\":\"" ++ &long ++ "\"}}", .{}));
     try expect.failure(error.WrongBinding, checkBound(head ++ ",\"cnf\":{\"jkt\":\"" ++ &long ++ "\"}}", .{ .dpop = thumbprint }));
     try expect.failure(error.BoundToken, checkBound(head ++ ",\"cnf\":{\"x5t#S256\":\"" ++ &long ++ "\"}}", .{ .mtls = certificate_hash }));
+}
+
+test "a token of many claims is read in the scratch asked for" {
+    const gpa = testing.allocator;
+    var claims: std.Io.Writer.Allocating = .init(gpa);
+    defer claims.deinit();
+    try claims.writer.writeAll(good[0 .. good.len - 1]);
+    for (0..60) |i| try claims.writer.print(",\"c{d}\":{d}", .{ i, i });
+    try claims.writer.writeByte('}');
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try jws.sign(gpa, testing.io, &out.writer, .{ .typ = "at+jwt" }, claims.written(), .{ .hmac = .{ .alg = .hs256, .secret = &secret } });
+    const scratch = try gpa.alloc(u8, jws.scratchLength(out.written().len));
+    defer gpa.free(scratch);
+    const Extra = struct { c59: u32 };
+    const v = try verify(Extra, out.written(), &test_keys, test_expected, test_now, scratch);
+    try testing.expectEqualStrings("app", v.access.client_id);
+    try expect.equal(@as(u32, 59), v.claims.c59);
+    // A buffer that runs out is named, never read as a token of the wrong claims.
+    var diagnostics: jws.Diagnostics = .{};
+    var expected = test_expected;
+    expected.diagnostics = &diagnostics;
+    try expect.failure(error.ScratchTooSmall, verify(void, out.written(), &test_keys, expected, test_now, scratch[0..out.written().len]));
+    try expect.equal(jws.Check.scratch, diagnostics.check);
 }
 
 test "scopes are checked word by word" {

@@ -155,10 +155,12 @@ pub const DecryptError = error{
     ScratchTooSmall,
 };
 
-/// How long the scratch buffer of `decrypt` must be for a token of
-/// `token_len` bytes: its parts decoded, the plaintext, the headers read.
+/// How much scratch `decrypt` takes at most for a token of `token_len` bytes:
+/// its parts decoded, the plaintext, the headers read, and, for a nested JWT,
+/// `jws.scratchLength` of the token inside. A shorter buffer serves a token
+/// that fits it.
 pub fn scratchLength(token_len: usize) usize {
-    return 3 * token_len + 8192;
+    return 9 * token_len + 8192;
 }
 
 /// The members of a JWE header clearance reads; any other is passed over.
@@ -266,7 +268,6 @@ pub fn decrypt(io: std.Io, token: []const u8, keys: []const DecryptionKey, optio
 
 fn decryptChecked(io: std.Io, token: []const u8, keys: []const DecryptionKey, options: Options, scratch: []u8, diagnostics: *Diagnostics) DecryptError!Decrypted {
     if (options.max_bytes.compare(.fromRaw(token.len)) == .lt) return error.TooLarge;
-    if (scratch.len < scratchLength(token.len)) return error.ScratchTooSmall;
     var fixed: std.heap.FixedBufferAllocator = .init(scratch);
     const arena = fixed.allocator();
     var one: [1]Written = undefined;

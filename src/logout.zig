@@ -84,18 +84,24 @@ pub fn verifyToken(io: std.Io, token: []const u8, keys: []const Key, expected: E
         return error.WrongType;
     };
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
-    const claims = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true }, .{
+    // `jwt.verify` refused a claim named twice: nothing to look for again.
+    const claims = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true, .duplicates = .last }, .{
         .limits = .{ .depth = 32 },
-    }) catch {
-        diagnostics.check = .claims;
-        return error.InvalidClaims;
+    }) catch |err| {
+        const ran_out = err == error.OutOfMemory;
+        diagnostics.check = if (ran_out) .scratch else .claims;
+        return if (ran_out) error.ScratchTooSmall else error.InvalidClaims;
     };
     const is_logout = blk: {
         if (claims.nonce != null) break :blk false;
         if (verified.registered.sub == null and claims.sid == null) break :blk false;
         const events = claims.events orelse break :blk false;
         const Events = struct { @"http://schemas.openid.net/event/backchannel-logout": ?strand.json.Raw = null };
-        const named = events.parse(Events, fixed.allocator(), .{ .ignore_unknown_fields = true }, .{}) catch break :blk false;
+        const named = events.parse(Events, fixed.allocator(), .{ .ignore_unknown_fields = true }, .{}) catch |err| {
+            if (err != error.OutOfMemory) break :blk false;
+            diagnostics.check = .scratch;
+            return error.ScratchTooSmall;
+        };
         const value = named.@"http://schemas.openid.net/event/backchannel-logout" orelse break :blk false;
         const trimmed = std.mem.trimStart(u8, value.bytes, " \t\r\n");
         break :blk trimmed.len > 0 and trimmed[0] == '{';

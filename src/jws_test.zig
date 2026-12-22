@@ -287,10 +287,30 @@ test "a key set picks by kid; without a kid only a single fitting key verifies" 
 test "verifying allocates nothing and needs only the scratch it asks for" {
     var set = try jwk.KeySet.parse(gpa, ed_public, .{});
     defer set.deinit();
-    var scratch: [2048]u8 = undefined;
-    const length = jws.scratchLength(ed_token.len);
-    _ = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..length]);
-    try expect.failure(error.ScratchTooSmall, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0 .. length - 1]));
+    var scratch: [jws.scratchLength(ed_token.len)]u8 = undefined;
+    _ = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, &scratch);
+    // A shorter buffer its parts fit serves; one they do not is refused by name.
+    _ = try jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..ed_token.len]);
+    try expect.failure(error.ScratchTooSmall, jws.verify(ed_token, set.keys, .{ .algorithms = &.{.eddsa} }, scratch[0..64]));
+}
+
+test "a header of many members is read whole in the scratch asked for, and named when the buffer runs out" {
+    const secret: [32]u8 = @splat(0x31);
+    const keys = [_]Key{Key.hmac(&secret)};
+    var names: [200][4]u8 = undefined;
+    var extra: [names.len]jws.Member = undefined;
+    for (&names, &extra, 0..) |*name, *member, i| {
+        _ = try std.mem.print(name, "x{d:0>3}", .{i});
+        member.* = .{ .name = name, .value = .{ .raw = "0" } };
+    }
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try jws.sign(gpa, std.testing.io, &out.writer, .{ .extra = &extra }, "p", .{ .hmac = .{ .alg = .hs256, .secret = &secret } });
+    const scratch = try gpa.alloc(u8, jws.scratchLength(out.written().len));
+    defer gpa.free(scratch);
+    const verified = try jws.verify(out.written(), &keys, .{ .algorithms = &.{.hs256} }, scratch);
+    try std.testing.expectEqualStrings("p", verified.payload);
+    try expect.failure(error.ScratchTooSmall, jws.verify(out.written(), &keys, .{ .algorithms = &.{.hs256} }, scratch[0..out.written().len]));
 }
 
 test "inspect reads a token it cannot verify, and refuses one that is not signed or not well formed" {

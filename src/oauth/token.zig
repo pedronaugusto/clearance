@@ -238,7 +238,10 @@ pub const TokenSet = struct {
         var scratch: Scratch = undefined;
         try scratch.init(gpa, json.len);
         defer scratch.deinit();
-        const stored = strand.json.parseLeaky(Stored, scratch.allocator(), json, .{}, .{ .limits = .{ .depth = 4 } }) catch return error.InvalidResponse;
+        const stored = strand.json.parseLeaky(Stored, scratch.allocator(), json, .{}, .{ .limits = .{ .depth = 4 } }) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.InvalidResponse,
+        };
         const token_type = TokenType.parse(stored.token_type, true) orelse return error.UnsupportedTokenType;
         return init(gpa, .{
             .access_token = stored.access_token,
@@ -316,7 +319,10 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
     defer scratch.deinit();
     const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
-    }) catch return error.InvalidResponse;
+    }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidResponse,
+    };
     if (wire.access_token.len == 0) return error.InvalidResponse;
     const token_type = TokenType.parse(wire.token_type, options.dpop) orelse return error.UnsupportedTokenType;
     const now: i64 = time.unixSeconds(options.now);
@@ -425,6 +431,16 @@ test "a response is parsed on the stack when small and in wiped heap memory when
     defer large.deinit();
     try expect.equal(4098, large.access_token.len);
     try testing.expectEqualStrings("xyzz", large.access_token[0..4]);
+
+    // Members nobody asked for cost no response: their names fit the scratch.
+    var many: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer many.deinit();
+    try many.writer.writeAll("{\"access_token\":\"a\",\"token_type\":\"Bearer\"");
+    for (0..600) |i| try many.writer.print(",\"m{d}\":0", .{i});
+    try many.writer.writeByte('}');
+    var read = (try readResponse(testing.allocator, 200, many.written(), .{ .now = now })).tokens;
+    defer read.deinit();
+    try testing.expectEqualStrings("a", read.access_token);
 
     var failing: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
     try expect.failure(error.OutOfMemory, readResponse(failing.allocator(), 200, body.written(), .{ .now = now }));

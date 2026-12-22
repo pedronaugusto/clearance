@@ -112,7 +112,10 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
     defer scratch.deinit();
     const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
         .limits = .{ .depth = 16 },
-    }) catch return error.InvalidResponse;
+    }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidResponse,
+    };
     if (wire.access_token.len == 0 or wire.issued_token_type.len == 0 or wire.token_type.len == 0) return error.InvalidResponse;
     const total = wire.access_token.len + wire.issued_token_type.len + wire.token_type.len + if (wire.scope) |s| s.len else 0;
     var storage = aegis.SecretBytes.init(gpa, total) catch return error.OutOfMemory;
