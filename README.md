@@ -125,8 +125,9 @@ defer lease.release();
 
 `oauth.AuthorizationFlow.begin` then writes the URL to open, and `finish`
 reads the redirect and exchanges the code, with the server, the client and
-the DPoP key the flow began with; `oauth.fresh` keeps a store's
-tokens refreshed. Without a sign-in: `oauth.requestIdJag` exchanges the
+the DPoP key the flow began with; an `oauth.Refresher` keeps a store's
+tokens refreshed, one refresh at a time per key however many tasks ask.
+Without a sign-in: `oauth.requestIdJag` exchanges the
 user's token at an enterprise's identity provider for an ID-JAG, and
 `oauth.redeemIdJag` redeems it with the authorization server it names;
 `oauth.jwtBearer` presents a workload's identity token as the grant.

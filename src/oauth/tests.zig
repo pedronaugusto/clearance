@@ -4,4 +4,5 @@ test {
     _ = @import("http/tests.zig");
     _ = @import("http/flow_test.zig");
     _ = @import("http/bearer_test.zig");
+    _ = @import("http/refresher_test.zig");
 }

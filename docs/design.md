@@ -37,7 +37,7 @@ module stays additive the day a user with an HTTP stack of its own needs one.
 | JWT profiles | `id_token.zig`, `access_token.zig`, `dpop.zig`, `logout.zig` | OIDC Core §3.1.3.7, RFC 9068, RFC 9449 proofs, Back-Channel Logout tokens |
 | public | `clearance.zig` | The module's names |
 | OAuth messages | `oauth/*.zig` | URLs, errors, PKCE, metadata, authorization requests and callbacks, client authentication, token requests and responses, token exchange and ID-JAG, device, revocation, DPoP sessions, PAR, request objects, UserInfo, logout, registration, introspection, challenges, the token store |
-| OAuth on HTTP | `oauth/http/*.zig`, `oauth/http.zig` | Fetching, discovery, the flows, `RemoteKeySet`, `Introspector`, the resource server's `bearer.Verifier` |
+| OAuth on HTTP | `oauth/http/*.zig`, `oauth/http.zig` | Fetching, discovery, the flows, `Refresher`, `RemoteKeySet`, `Introspector`, the resource server's `bearer.Verifier` |
 | OAuth public | `oauth.zig` | `clearance.oauth`'s names |
 
 ## Scope
@@ -154,10 +154,18 @@ identity from the certificate on the caller's `uplink.Client` and use the server
 **Tokens.** A `TokenSet`: access token, type, absolute expiry from `expires_in` and the clock
 at the request, refresh token, granted scope, ID token. `token_type` is read case-insensitively;
 an ID token asked for is validated. A refresh keeps the old refresh token when the answer
-omits one (RFC 6749 §6). Flows read and write a `TokenStore` (load, save, forget); an in-memory
-one ships, a durable one is the caller's, and `fresh` refreshes a set within a margin of its
-expiry: refused `invalid_grant`, it reads the store again before it forgets, for another task may
-have renewed the set, and a save is never cut short by a cancel. A 403 `insufficient_scope` names the scopes to ask again, the granted ones kept.
+omits one (RFC 6749 §6). A set names the client it was given to, and `refresh` sends its refresh
+token for that client alone. A `TokenStore` (load, save, forget) keeps sets by key; an in-memory
+one ships, a durable one is the caller's. A 403 `insufficient_scope` names the scopes to ask
+again, the granted ones kept.
+
+**Refreshing.** A `Refresher` per store gives the set under a key, renewed first within a margin of
+its expiry (60 s, longer than a request in flight). One task per key renews; those that ask
+meanwhile wait, then read the store or take that task's failure, so tasks that ask at once send a
+refresh token once, and a dead server costs them one timeout. A canceled task passes the turn to
+one that waits, which sends the token the store still holds. Refused `invalid_grant`, it reads the store again before it forgets, for
+another refresher on the same store may have renewed the set, and a save is never cut short by a
+cancel. A set that names no client, or another, is used until it expires and never refreshed.
 
 **Resource server.** `bearer.Verifier` reads `Authorization: Bearer` (never the query
 parameter, the form body only when asked), checks a JWT access token through a key set or

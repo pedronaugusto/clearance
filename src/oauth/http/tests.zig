@@ -975,15 +975,17 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
     const tokens = &memory.store;
     const key = "https://rs.example/mcp";
     const client: oauth.Client = .{ .id = "app" };
+    var refresher: oauth.Refresher = .init(gpa, tokens, .{});
+    defer refresher.deinit();
 
-    try expect.equal(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
+    try expect.equal(@as(?oauth.TokenSet, null), try refresher.fresh(io, &http, key, &server.value, client, .{}));
     const now_s = @divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s);
     {
         var set = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "live", .refresh_token = "rt1", .expires_at = @intCast(now_s + 3600) });
         defer set.deinit();
         try tokens.save(io, key, &set);
     }
-    var live = (try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{})).?;
+    var live = (try refresher.fresh(io, &http, key, &server.value, client, .{})).?;
     try testing.expectEqualStrings("live", live.access_token);
     live.deinit();
     {
@@ -991,7 +993,7 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
         defer set.deinit();
         try tokens.save(io, key, &set);
     }
-    var renewed = (try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{})).?;
+    var renewed = (try refresher.fresh(io, &http, key, &server.value, client, .{})).?;
     try testing.expectEqualStrings("at2", renewed.access_token);
     renewed.deinit();
     var saved = (try tokens.load(gpa, io, key)).?;
@@ -1003,7 +1005,7 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
         defer set.deinit();
         try tokens.save(io, key, &set);
     }
-    try expect.equal(@as(?oauth.TokenSet, null), try oauth.fresh(gpa, io, &http, tokens, key, &server.value, client, .{}));
+    try expect.equal(@as(?oauth.TokenSet, null), try refresher.fresh(io, &http, key, &server.value, client, .{}));
     try expect.equal(@as(?oauth.TokenSet, null), try tokens.load(gpa, io, key));
 }
 
@@ -1012,8 +1014,10 @@ test "a store's tokens are refreshed and saved when they expire, forgotten when 
 const Contended = struct {
     store: oauth.TokenStore = .{ .loadFn = load, .saveFn = save, .forgetFn = forget },
     memory: *oauth.store.Memory,
-    /// What another task saves once the set has been read.
+    /// What another refresher saves once the set has been read twice: by the
+    /// task that asks, then with its turn to renew.
     other: ?*const oauth.TokenSet = null,
+    reads: u32 = 0,
     /// The next save fails.
     full: bool = false,
     /// Set when a save begins, which then takes a while.
@@ -1022,8 +1026,8 @@ const Contended = struct {
     fn load(s: *oauth.TokenStore, gpa: std.mem.Allocator, io: Io, key: []const u8) oauth.store.LoadError!?oauth.TokenSet {
         const c: *Contended = @fieldParentPtr("store", s);
         const set = try c.memory.store.load(gpa, io, key);
-        if (c.other) |other| {
-            c.other = null;
+        c.reads += 1;
+        if (c.other) |other| if (c.reads == 2) {
             c.memory.store.save(io, key, other) catch |err| {
                 if (set) |read| {
                     var unread = read;
@@ -1031,7 +1035,7 @@ const Contended = struct {
                 }
                 return err;
             };
-        }
+        };
         return set;
     }
 
@@ -1054,7 +1058,7 @@ const Contended = struct {
     }
 };
 
-test "tokens another task renewed first are used and kept" {
+test "tokens another refresher renewed first are used and kept" {
     const gpa = testing.allocator;
     const io = testing.io;
     var p: Provider = undefined;
@@ -1072,13 +1076,15 @@ test "tokens another task renewed first are used and kept" {
     defer old.deinit();
     p.refresh_token = "rt2";
 
-    // The other task's tokens, live, then themselves due for a refresh.
+    // The other's tokens, live, then themselves due for a refresh.
     for ([_]struct { []const u8, i64 }{ .{ "at-other", 3600 }, .{ "at2", 0 } }) |row| {
         try memory.store.save(io, key, &old);
         var other = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "at-other", .refresh_token = "rt2", .expires_at = @as(i64, @intCast(now_s)) + row[1] });
         defer other.deinit();
         var contended: Contended = .{ .memory = &memory, .other = &other };
-        var set = (try oauth.fresh(gpa, io, &http, &contended.store, key, &server.value, .{ .id = "app" }, .{})).?;
+        var refresher: oauth.Refresher = .init(gpa, &contended.store, .{});
+        defer refresher.deinit();
+        var set = (try refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{})).?;
         defer set.deinit();
         try testing.expectEqualStrings(row[0], set.access_token);
         var kept = (try memory.store.load(gpa, io, key)).?;
@@ -1106,19 +1112,21 @@ test "renewed tokens are saved through a cancel, and handed over when the store 
 
     try memory.store.save(io, key, &old);
     var contended: Contended = .{ .memory = &memory, .full = true };
+    var refresher: oauth.Refresher = .init(gpa, &contended.store, .{});
+    defer refresher.deinit();
     var unsaved: ?oauth.TokenSet = null;
-    try expect.failure(error.Unavailable, oauth.fresh(gpa, io, &http, &contended.store, key, &server.value, .{ .id = "app" }, .{ .unsaved = &unsaved }));
+    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{ .unsaved = &unsaved }));
     try testing.expectEqualStrings("rt2", unsaved.?.refresh_token.?);
     unsaved.?.deinit();
     // With nowhere to hand them, they are freed.
     p.refresh_token = "rt1";
     contended.full = true;
-    try expect.failure(error.Unavailable, oauth.fresh(gpa, io, &http, &contended.store, key, &server.value, .{ .id = "app" }, .{}));
+    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{}));
 
     p.refresh_token = "rt1";
     var saving: Io.Event = .unset;
     contended.saving = &saving;
-    var running = io.concurrent(oauth.fresh, .{ gpa, io, &http, &contended.store, key, &server.value, .{ .id = "app" }, .{} }) catch return error.SkipZigTest;
+    var running = io.concurrent(oauth.Refresher.fresh, .{ &refresher, io, &http, key, &server.value, .{ .id = "app" }, .{} }) catch return error.SkipZigTest;
     saving.waitUncancelable(io);
     var set = (try running.cancel(io)).?;
     defer set.deinit();

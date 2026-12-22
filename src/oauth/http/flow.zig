@@ -1,8 +1,8 @@
 //! The flows performed: the authorization code flow with PKCE (begun as a
 //! URL for the browser, finished from the redirect), refresh, client
 //! credentials, a JWT as the grant, the ID-JAG's exchange and redemption,
-//! dynamic registration, and the tokens a store keeps, kept fresh. Each takes the authorization server's metadata as discovered, so
-//! every endpoint was checked when it was read.
+//! and dynamic registration. Each takes the authorization server's metadata
+//! as discovered, so every endpoint was checked when it was read.
 const std = @import("std");
 const time = @import("clearance").time;
 const aegis = @import("aegis");
@@ -20,7 +20,6 @@ const device = @import("../device.zig");
 const revocation = @import("../revocation.zig");
 const par = @import("../par.zig");
 const userinfo_message = @import("../userinfo.zig");
-const store = @import("../store.zig");
 const dpop = @import("../dpop.zig");
 const request_object = @import("../request_object.zig");
 const errors = @import("../errors.zig");
@@ -743,79 +742,4 @@ pub fn register(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server
     var answer = try fetch.postJson(gpa, io, http, endpoint, body.written(), options.initial_access_token, options.max_bytes, options.fetch);
     defer answer.deinit();
     return registration.readResponse(gpa, answer.status, answer.body.expose(), .{ .max_bytes = options.max_bytes });
-}
-
-pub const FreshOptions = struct {
-    /// Refresh when the access token expires within this.
-    margin: std.Io.Duration = .fromSeconds(60),
-    token: TokenOptions = .{},
-    /// Given the renewed tokens, the caller's to save again and to free,
-    /// when the store fails to save them (`fresh` returns the store's error);
-    /// left as it is otherwise. The server has most often retired the
-    /// refresh token still in the store, so with null here a failed save
-    /// costs a sign-in.
-    unsaved: ?*?TokenSet = null,
-};
-
-pub const FreshError = RefreshError || store.LoadError || store.SaveError || error{
-    /// The refresh was refused for a reason other than the grant's end
-    /// (`invalid_grant`): the server's error, not this client's tokens.
-    RefreshRefused,
-};
-
-/// The tokens `tokens` keeps under `key`, refreshed and saved first when the
-/// access token expires within the margin. Null when none are kept, or the
-/// kept ones are spent: expired with no refresh token, or a refresh the
-/// server answered `invalid_grant` (they are forgotten then): a sign-in is
-/// due. Tasks may share a store and a key: one whose refresh token another
-/// spent first takes the tokens that one saved. Each sends its own refresh,
-/// though, so a client of a server that ends the grant when a refresh token
-/// comes twice keeps to one call at a time per key.
-pub fn fresh(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, tokens: *store.TokenStore, key: []const u8, server: *const Server, client: Client, options: FreshOptions) FreshError!?TokenSet {
-    var set = (try tokens.load(gpa, io, key)) orelse return null;
-    errdefer set.deinit();
-    while (true) {
-        const now = std.Io.Clock.real.now(io);
-        if (!set.expiresWithin(now, options.margin)) return set;
-        const sent = set.refresh_token orelse {
-            // Still usable for the margin's rest; spent once past its expiry.
-            if (!set.expiresWithin(now, .zero)) return set;
-            try tokens.forget(io, key);
-            set.deinit();
-            return null;
-        };
-        switch (try refresh(gpa, io, http, server, client, &set, options.token)) {
-            .refused => |e| {
-                if (e.code != .invalid_grant) return error.RefreshRefused;
-                // Spent by another task since it was read: what that task
-                // saved is the set to use, or to refresh in its turn.
-                if (try tokens.load(gpa, io, key)) |stored| {
-                    var latest = stored;
-                    if (latest.refresh_token == null or !std.mem.eql(u8, latest.refresh_token.?, sent)) {
-                        set.deinit();
-                        set = latest;
-                        continue;
-                    }
-                    latest.deinit();
-                }
-                try tokens.forget(io, key);
-                set.deinit();
-                return null;
-            },
-            .tokens => |renewed| {
-                var kept = renewed;
-                // The server has retired the refresh token sent: from here a
-                // cancel waits until the one it gave in its place is kept.
-                const protection = io.swapCancelProtection(.blocked);
-                const saved = tokens.save(io, key, &kept);
-                _ = io.swapCancelProtection(protection);
-                saved catch |err| {
-                    if (options.unsaved) |unsaved| unsaved.* = kept else kept.deinit();
-                    return err;
-                };
-                set.deinit();
-                return kept;
-            },
-        }
-    }
 }

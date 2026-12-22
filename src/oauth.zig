@@ -99,8 +99,11 @@ pub const UserInfoOptions = http_flow.UserInfoOptions;
 pub const UserInfoError = http_flow.UserInfoError;
 /// Dynamic client registration (RFC 7591).
 pub const register = http_flow.register;
-/// The tokens a store keeps, refreshed first when they are about to expire.
-pub const fresh = http_flow.fresh;
+/// The tokens a store keeps, kept fresh for any number of tasks: refreshed
+/// first when they are about to expire, by one task per key.
+pub const Refresher = http.Refresher;
+pub const FreshOptions = Refresher.FreshOptions;
+pub const FreshError = Refresher.FreshError;
 pub const TokenOptions = http_flow.TokenOptions;
 /// What a flow's exchange needs beyond the parties the flow keeps.
 pub const ExchangeOptions = http_flow.ExchangeOptions;
@@ -110,8 +113,6 @@ pub const IdJagError = http_flow.IdJagError;
 pub const RedeemError = http_flow.RedeemError;
 pub const RegisterOptions = http_flow.RegisterOptions;
 pub const RegisterError = http_flow.RegisterError;
-pub const FreshOptions = http_flow.FreshOptions;
-pub const FreshError = http_flow.FreshError;
 /// A JWK set kept from a `jwks_uri`: cached, refetched on an unknown key at
 /// most once per cooldown, one fetch for every waiter, leased.
 pub const RemoteKeySet = http.RemoteKeySet;

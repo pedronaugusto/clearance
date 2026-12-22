@@ -5,9 +5,10 @@
 pub const fetch = @import("http/fetch.zig");
 /// Metadata fetched and checked.
 pub const discovery = @import("http/discovery.zig");
-/// The authorization code flow, refresh, client credentials, registration,
-/// and a store's tokens kept fresh.
+/// The authorization code flow, refresh, client credentials, registration.
 pub const flow = @import("http/flow.zig");
+/// A store's tokens kept fresh, one refresh at a time per key.
+pub const Refresher = @import("http/Refresher.zig");
 /// A JWK set kept from a `jwks_uri`.
 pub const RemoteKeySet = @import("http/RemoteKeySet.zig");
 /// Token introspection with its answers kept briefly.
@@ -19,6 +20,7 @@ test {
     _ = fetch;
     _ = discovery;
     _ = flow;
+    _ = Refresher;
     _ = RemoteKeySet;
     _ = Introspector;
     _ = bearer;
