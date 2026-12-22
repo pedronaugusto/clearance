@@ -42,6 +42,8 @@ const Provider = struct {
     jwks_kid: []const u8 = "k1",
     jwks_cache_control: []const u8 = "max-age=600",
     jwks_delay_ms: u32 = 0,
+    /// The key server says it was asked, and answers once it is let go.
+    jwks_held: ?*Held = null,
     /// The key server answers a 503.
     jwks_down: bool = false,
     jwks_fetches: u32 = 0,
@@ -59,6 +61,12 @@ const Provider = struct {
     pushes: u32 = 0,
     revoked_buffer: [32]u8 = undefined,
     revoked: []const u8 = "",
+
+    /// An answer kept back until the test lets it go.
+    const Held = struct {
+        asked: Io.Event = .unset,
+        go: Io.Event = .unset,
+    };
 
     fn start(p: *Provider, io: Io) !void {
         p.* = .{ .gpa = testing.allocator, .http = undefined, .listener = undefined, .serving = undefined, .port = 0 };
@@ -175,11 +183,16 @@ const Provider = struct {
             p.mutex.lockUncancelable(io);
             p.jwks_fetches += 1;
             const delay = p.jwks_delay_ms;
+            const held = p.jwks_held;
             const kid = p.jwks_kid;
             const cache = p.jwks_cache_control;
             const down = p.jwks_down;
             p.mutex.unlock(io);
             if (delay != 0) try io.sleep(.fromMilliseconds(delay), .awake);
+            if (held) |h| {
+                h.asked.set(io);
+                try h.go.wait(io);
+            }
             if (down) {
                 response.status = .service_unavailable;
                 return response.send(io, "");
@@ -1268,6 +1281,18 @@ fn leaseOnce(k: *oauth.RemoteKeySet, i: Io, h: *uplink.Client) (oauth.RemoteKeyS
     l.release();
 }
 
+/// `Io` that says when the task it is given to first waits for another.
+const Waits = struct {
+    waiting: Io.Event = .unset,
+
+    fn futexWait(userdata: ?*anyopaque, ptr: *const u32, expected: u32, timeout: Io.Timeout) Io.Cancelable!void {
+        const layer = Waited.of(userdata);
+        layer.state.waiting.set(layer.base);
+        return layer.base.vtable.futexWait(layer.base.userdata, ptr, expected, timeout);
+    }
+};
+const Waited = shakedown.Layer(Waits, .{ .futexWait = Waits.futexWait });
+
 test "a fetch whose task is canceled is no fetch's outcome: a task waiting on it fetches the set itself" {
     const gpa = testing.allocator;
     const io = testing.io;
@@ -1279,18 +1304,26 @@ test "a fetch whose task is canceled is no fetch's outcome: a task waiting on it
     var buffer: [128]u8 = undefined;
     var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{});
     defer keys.deinit();
-    p.jwks_delay_ms = 300;
-    // The first task fetches; the second waits on its fetch.
+    var held: Provider.Held = .{};
+    p.jwks_held = &held;
+    // However the test ends, no answer is kept back from the provider's stop.
+    defer held.go.set(io);
+    // The first task fetches, and is not answered; the second waits on its
+    // fetch: nothing else holds the set's lock.
     var fetching = io.concurrent(leaseOnce, .{ &keys, io, &http }) catch return error.SkipZigTest;
-    try io.sleep(.fromMilliseconds(60), .awake);
-    var waiting = io.concurrent(leaseOnce, .{ &keys, io, &http }) catch {
-        _ = fetching.cancel(io) catch {}; // the test is skipped; the first task only has to end
-        return error.SkipZigTest;
-    };
-    try io.sleep(.fromMilliseconds(60), .awake);
+    defer fetching.cancel(io) catch {}; // canceled below, unless the test ended before
+    try held.asked.wait(io);
+    var waited: Waited = .init(io, .{});
+    var waiting = io.concurrent(leaseOnce, .{ &keys, waited.io(), &http }) catch return error.SkipZigTest;
+    defer waiting.cancel(io) catch {}; // awaited below, unless the test ended before
+    try waited.state.waiting.wait(io);
     try expect.failure(error.Canceled, fetching.cancel(io));
+    held.go.set(io);
     // The waiter takes no stale set and no error from the canceled fetch: it fetches.
     try waiting.await(io);
+    p.mutex.lockUncancelable(io);
+    defer p.mutex.unlock(io);
+    try expect.equal(@as(u32, 2), p.jwks_fetches);
 }
 
 test "a set past its lifetime serves while one task fetches the next" {
@@ -1306,22 +1339,21 @@ test "a set past its lifetime serves while one task fetches the next" {
     var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .min_lifetime = .literal("0s"), .max_lifetime = .literal("0s"), .cooldown = .literal("0s") });
     defer keys.deinit();
     try leaseOnce(&keys, io, &http);
+    var held: Provider.Held = .{};
+    // However the test ends, no answer is kept back from the provider's stop.
+    defer held.go.set(io);
     {
         p.mutex.lockUncancelable(io);
         defer p.mutex.unlock(io);
-        p.jwks_delay_ms = 1000;
+        p.jwks_held = &held;
     }
     var fetching = io.concurrent(leaseOnce, .{ &keys, io, &http }) catch return error.SkipZigTest;
-    while (true) {
-        try io.sleep(.fromMilliseconds(5), .awake);
-        p.mutex.lockUncancelable(io);
-        defer p.mutex.unlock(io);
-        if (p.jwks_fetches == 2) break;
-    }
-    const held = leaseOnce(&keys, io, &http);
+    defer fetching.cancel(io) catch {}; // canceled below, unless the test ended before
+    try held.asked.wait(io);
+    const served = leaseOnce(&keys, io, &http);
     // The fetch goes on: the lease waited for no outcome of it.
     try expect.failure(error.Canceled, fetching.cancel(io));
-    try held;
+    try served;
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
     try expect.equal(@as(u32, 2), p.jwks_fetches);
