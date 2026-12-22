@@ -48,13 +48,17 @@ pub const Error = error{
 
 /// Writes the request object of `request` for the server `issuer`: every
 /// authorization parameter as a claim (`resource` as an array when there
-/// are several, RFC 8707 §2.1), with `iss` the client, `aud` the issuer,
+/// are several, RFC 8707 §2.1; `max_age` as a number, and `claims`,
+/// `authorization_details` and `registration` as the JSON they are, RFC 9101
+/// §4; any other as a string), with `iss` the client, `aud` the issuer,
 /// `iat`, `nbf`, `exp` and a fresh `jti` (RFC 9101 §4, §10.2). `io` draws
 /// the `jti` and the signature's and encryption's randomness.
 pub fn write(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, issuer: []const u8, request: authorize.Request, options: Options, now: std.Io.Timestamp) Error!void {
     var claims: std.Io.Writer.Allocating = .init(gpa);
     defer claims.deinit();
-    writeClaims(&claims.writer, io, issuer, request, options.lifetime, now) catch return error.OutOfMemory;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    writeClaims(arena.allocator(), &claims.writer, io, issuer, request, options.lifetime, now) catch return error.OutOfMemory;
     const header: jws.SignHeader = .{ .typ = media_type, .kid = options.kid };
     const encryption = options.encryption orelse return sign(gpa, io, out, header, claims.written(), options.signer);
     var signed: std.Io.Writer.Allocating = .init(gpa);
@@ -77,7 +81,7 @@ fn sign(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, header: jws.Sig
     };
 }
 
-fn writeClaims(w: *std.Io.Writer, io: std.Io, issuer: []const u8, request: authorize.Request, lifetime: jwt.Duration, now: std.Io.Timestamp) !void {
+fn writeClaims(arena: std.mem.Allocator, w: *std.Io.Writer, io: std.Io, issuer: []const u8, request: authorize.Request, lifetime: jwt.Duration, now: std.Io.Timestamp) !void {
     const seconds: i64 = time.unixSeconds(now);
     var jti: [pkce.length]u8 = undefined;
     pkce.random(io, &jti);
@@ -93,7 +97,7 @@ fn writeClaims(w: *std.Io.Writer, io: std.Io, issuer: []const u8, request: autho
         try w.writeByte(',');
         try string(w, pair.name);
         try w.writeByte(':');
-        try string(w, pair.value);
+        if (try asJson(arena, pair.name, pair.value)) |json| try w.writeAll(json) else try string(w, pair.value);
     }
     switch (request.resources.len) {
         0 => {},
@@ -111,6 +115,32 @@ fn writeClaims(w: *std.Io.Writer, io: std.Io, issuer: []const u8, request: autho
         },
     }
     try w.writeByte('}');
+}
+
+/// The parameters whose value is a JSON object or array (OpenID Connect Core
+/// §5.5 and §7.2.1, RFC 9396 §2).
+const json_parameters = [_][]const u8{ "claims", "authorization_details", "registration" };
+
+/// `value` as the JSON the parameter `name` is defined to be; null for a
+/// string, and for a value that is not what its name says: written as the
+/// string it is, for the server to refuse.
+fn asJson(arena: std.mem.Allocator, name: []const u8, value: []const u8) std.mem.Allocator.Error!?[]const u8 {
+    if (std.mem.eql(u8, name, "max_age")) {
+        const digits = value.len > 0 and std.mem.findNone(u8, value, "0123456789") == null;
+        return if (digits and (value.len == 1 or value[0] != '0')) value else null;
+    }
+    for (json_parameters) |parameter| {
+        if (!std.mem.eql(u8, name, parameter)) continue;
+        const json = std.mem.trim(u8, value, " \t\r\n");
+        if (json.len == 0 or (json[0] != '{' and json[0] != '[')) return null;
+        // One JSON value and nothing after it.
+        _ = strand.json.parseLeaky(strand.json.Raw, arena, json, .{}, .{}) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => null,
+        };
+        return json;
+    }
+    return null;
 }
 
 fn string(w: *std.Io.Writer, value: []const u8) !void {
@@ -163,6 +193,46 @@ test "a request object carries every parameter as a claim, signed for the issuer
     try expect.equal(@as(usize, 2), v.claims.resource.len);
     try testing.expectEqualStrings("login \"now\"", v.claims.prompt);
     try expect.equal(@as(?i64, 1_700_000_060), v.registered.exp);
+}
+
+test "a parameter that is a number or JSON is a claim of that type" {
+    const gpa = testing.allocator;
+    const secret: [32]u8 = @splat(0x52);
+    const now: std.Io.Timestamp = .{ .nanoseconds = 1_700_000_000 * std.time.ns_per_s };
+    const options: Options = .{ .signer = .{ .hmac = .{ .alg = .hs256, .secret = &secret } } };
+    const validation: jwt.Validation = .{ .algorithms = &.{.hs256}, .audience = "https://server.example.com", .typ = media_type };
+    var scratch: [16384]u8 = undefined;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var request = test_request;
+    request.extra = &.{
+        .{ .name = "max_age", .value = "300" },
+        .{ .name = "claims", .value = "{\"id_token\":{\"auth_time\":{\"essential\":true}}}" },
+        .{ .name = "authorization_details", .value = "[{\"type\":\"account\"}]" },
+        .{ .name = "login_hint", .value = "42" },
+    };
+    try write(gpa, testing.io, &out.writer, "https://server.example.com", request, options, now);
+    const Claims = struct {
+        max_age: u32,
+        claims: struct { id_token: struct { auth_time: struct { essential: bool } } },
+        authorization_details: []const struct { type: []const u8 },
+        login_hint: []const u8,
+    };
+    const typed = try jwt.verify(Claims, out.written(), &.{clearance.Key.hmac(&secret)}, validation, now, &scratch);
+    try expect.equal(@as(u32, 300), typed.claims.max_age);
+    try testing.expect(typed.claims.claims.id_token.auth_time.essential);
+    try testing.expectEqualStrings("account", typed.claims.authorization_details[0].type);
+    try testing.expectEqualStrings("42", typed.claims.login_hint);
+
+    // A value that is not what its name says stays the one string it is.
+    out.clearRetainingCapacity();
+    request.extra = &.{ .{ .name = "max_age", .value = "0300" }, .{ .name = "claims", .value = "{},\"iss\":\"x\"" }, .{ .name = "registration", .value = "{\"a\":" } };
+    try write(gpa, testing.io, &out.writer, "https://server.example.com", request, options, now);
+    const Strings = struct { max_age: []const u8, claims: []const u8, registration: []const u8 };
+    const strings = try jwt.verify(Strings, out.written(), &.{clearance.Key.hmac(&secret)}, validation, now, &scratch);
+    try testing.expectEqualStrings("0300", strings.claims.max_age);
+    try testing.expectEqualStrings("{},\"iss\":\"x\"", strings.claims.claims);
+    try testing.expectEqualStrings("{\"a\":", strings.claims.registration);
 }
 
 test "an encrypted request object is the signed one inside a JWE to the server" {

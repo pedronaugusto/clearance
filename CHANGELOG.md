@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.fresh` saves renewed tokens whatever cancel lands meanwhile; the cancel is met after.
 - `dpop.Session.headers` wipes and frees the access token's copy when its last allocation fails.
 - A device authorization's `user_code`, `verification_uri` and `verification_uri_complete` hold no control character, C1's (U+0080 to U+009F) among them: an answer with one is `InvalidResponse`.
+- A request object's `max_age` is a JSON number, and its `claims`, `authorization_details` and `registration` are JSON (RFC 9101 section 4), where each was a string. A value that is not a number or JSON is still written as the string given.
 
 ## [0.5.1] - 2026-12-21
 
