@@ -160,11 +160,7 @@ fn checkBinding(arena: std.mem.Allocator, cnf: ?strand.json.Raw, binding: Bindin
 /// A confirmation member's SHA-256, decoded: null when it is absent or is
 /// not one.
 fn hash(member: ?[]const u8) ?[32]u8 {
-    const text = member orelse return null;
-    var decoded: [32]u8 = undefined;
-    const bytes = base64url.decode(&decoded, text) catch return null;
-    if (bytes.len != 32) return null;
-    return decoded;
+    return base64url.decodeExact(32, member orelse return null) catch null;
 }
 
 /// Whether the space-separated `scope` holds every one of `needed`.
@@ -251,6 +247,11 @@ test "a bound token passes only with the binding the request proved" {
     try expect.failure(error.WrongBinding, checkBound(head ++ "}", .{ .dpop = thumbprint }));
     try expect.failure(error.BoundToken, checkBound(head ++ ",\"cnf\":{\"jwk\":{}}}", .{ .mtls = certificate_hash }));
     try expect.failure(error.InvalidClaims, checkBound(head ++ ",\"cnf\":7}", .{ .dpop = thumbprint }));
+    // A member longer than a SHA-256 binds to nothing a request can prove.
+    const long: [64]u8 = @splat('A');
+    try expect.failure(error.BoundToken, checkBound(head ++ ",\"cnf\":{\"jkt\":\"" ++ &long ++ "\"}}", .{}));
+    try expect.failure(error.WrongBinding, checkBound(head ++ ",\"cnf\":{\"jkt\":\"" ++ &long ++ "\"}}", .{ .dpop = thumbprint }));
+    try expect.failure(error.BoundToken, checkBound(head ++ ",\"cnf\":{\"x5t#S256\":\"" ++ &long ++ "\"}}", .{ .mtls = certificate_hash }));
 }
 
 test "scopes are checked word by word" {

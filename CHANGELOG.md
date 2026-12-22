@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `base64url.decodeExact(length, text)`: a value of exactly `length` bytes (a hash, a thumbprint), any other length `Invalid`.
+
+### Fixed
+
+- A DPoP proof's `ath` and a token's `cnf` (`jkt`, `x5t#S256`, from the token or from introspection) are held to a SHA-256's length before they are decoded: a member of any other length refuses the proof (`WrongAccessToken`) or leaves the token bound to nothing a request can prove. `base64url.decode` returns `Invalid` for a text longer than its buffer.
+
 ## [0.5.1] - 2026-12-21
 
 ### Changed

@@ -15,11 +15,11 @@ pub fn decodedLength(text: []const u8) DecodeError!usize {
     return codecs.Decoder.calcSizeForSlice(text) catch error.Invalid;
 }
 
-/// Decodes `text` into the start of `out`, which holds at least
-/// `decodedLength(text)` bytes, and returns what was written.
+/// Decodes `text` into the start of `out` and returns what was written; a
+/// text whose value is longer than `out` is `Invalid`.
 pub fn decode(out: []u8, text: []const u8) DecodeError![]u8 {
     const length = try decodedLength(text);
-    if (out.len < length) unreachable; // the caller sized `out` from decodedLength
+    if (out.len < length) return error.Invalid;
     codecs.Decoder.decode(out[0..length], text) catch return error.Invalid;
     // The last character's unused bits must be zero: std's decoder drops them.
     const rest = text.len % 4;
@@ -29,6 +29,15 @@ pub fn decode(out: []u8, text: []const u8) DecodeError![]u8 {
         if (last & ((@as(u8, 1) << unused) - 1) != 0) return error.Invalid;
     }
     return out[0..length];
+}
+
+/// Decodes `text` as a value of exactly `length` bytes: a hash, a
+/// thumbprint. A text of any other length is `Invalid`.
+pub fn decodeExact(comptime length: usize, text: []const u8) DecodeError![length]u8 {
+    if (try decodedLength(text) != length) return error.Invalid;
+    var out: [length]u8 = undefined;
+    _ = try decode(&out, text);
+    return out;
 }
 
 /// Decodes `text` into a new allocation of exactly its length.
@@ -71,4 +80,17 @@ test "decoding is strict: padding, foreign characters, impossible lengths and se
     try expect.failure(error.Invalid, decode(&out, "aGkaa"));
     try expect.failure(error.Invalid, decode(&out, "aGk."));
     try std.testing.expectEqualStrings("", try decode(&out, ""));
+}
+
+test "a text longer than its room is refused, and a value of fixed size has that size alone" {
+    var out: [2]u8 = undefined;
+    const long: [64]u8 = @splat('A');
+    try std.testing.expectEqualStrings("hi", try decode(&out, "aGk"));
+    try expect.failure(error.Invalid, decode(&out, "aGkh"));
+    try expect.failure(error.Invalid, decode(&out, &long));
+    try std.testing.expectEqualStrings("hi", &try decodeExact(2, "aGk"));
+    try expect.failure(error.Invalid, decodeExact(2, "aA"));
+    try expect.failure(error.Invalid, decodeExact(2, "aGkh"));
+    try expect.failure(error.Invalid, decodeExact(2, "aGl"));
+    try expect.failure(error.Invalid, decodeExact(32, &long));
 }

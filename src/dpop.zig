@@ -234,9 +234,7 @@ fn verifyChecked(io: std.Io, proof: []const u8, expected: Expected, now: std.Io.
     if (issued.compare(today.saturatingAdd(leeway)) == .gt or issued.saturatingDurationTo(today).compare(max_age.saturatingAdd(leeway)) == .gt) return error.TooOld;
     if (expected.access_token) |token| {
         const ath = claims.ath orelse return error.WrongAccessToken;
-        var hash: [32]u8 = undefined;
-        const decoded = base64url.decode(&hash, ath) catch return error.WrongAccessToken;
-        if (decoded.len != 32) return error.WrongAccessToken;
+        const hash = base64url.decodeExact(32, ath) catch return error.WrongAccessToken;
         const same = aegis.secret.equalBytes(&hash, &tokenHash(token)) catch return error.WrongAccessToken;
         if (!same.declassify("a wrong token hash refuses the proof")) return error.WrongAccessToken;
     }
@@ -368,6 +366,24 @@ test "the access token's hash and the server's nonce are held to; a replayed pro
     expected.diagnostics = &diagnostics;
     try expect.failure(error.UseNonce, verifyProof(testing.io, text, expected, test_now, &scratch, &verified));
     try expect.equal(jws.Check.nonce, diagnostics.check);
+}
+
+test "a proof whose ath is no SHA-256 is refused, whatever its length" {
+    const gpa = testing.allocator;
+    var private = try jwk.PrivateKey.parse(gpa, test_private_jwk, .{});
+    defer private.deinit();
+    var scratch: [8192]u8 = undefined;
+    var verified: Verified = undefined;
+    const signer: jws.Signer = .{ .private = .{ .alg = .eddsa, .key = private.key } };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    const long: [4000]u8 = @splat('A');
+    const padding: [43]u8 = @splat('=');
+    for ([_][]const u8{ "", "AAAA", long[0..42], long[0..44], long[0..64], &long, &padding }) |ath| {
+        out.clearRetainingCapacity();
+        try jwt.sign(gpa, testing.io, &out.writer, .{ .typ = media_type, .jwk = &private.public }, .{ .jti = "j", .htm = "GET", .htu = "https://rs.example/mcp", .iat = @as(i64, 1_800_000_000), .ath = ath }, signer);
+        try expect.failure(error.WrongAccessToken, verifyProof(testing.io, out.written(), .{ .algorithms = &.{.eddsa}, .htm = "GET", .htu = "https://rs.example/mcp", .access_token = "at" }, test_now, &scratch, &verified));
+    }
 }
 
 test "a proof whose header key is missing, secret, private or not its signer is refused" {

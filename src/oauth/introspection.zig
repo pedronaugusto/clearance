@@ -120,10 +120,7 @@ pub fn readResponse(arena: std.mem.Allocator, status: u16, body: []const u8, opt
 
 /// A base64url SHA-256 digest, or null when it is absent or not one.
 fn digest(text: ?[]const u8) ?[32]u8 {
-    var out: [32]u8 = undefined;
-    const decoded = base64url.decode(&out, text orelse return null) catch return null;
-    if (decoded.len != 32) return null;
-    return out;
+    return base64url.decodeExact(32, text orelse return null) catch null;
 }
 
 const testing = std.testing;
@@ -149,6 +146,12 @@ test "RFC 7662 §2.2's answer is read, its audience one or several" {
     try expect.equal(@as(?[32]u8, null), several.introspected.jkt);
     const bound = try readResponse(a, 200, "{\"active\":true,\"cnf\":{\"jkt\":\"0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I\"}}", .{});
     try testing.expect(bound.introspected.jkt != null);
+    // A digest longer than a SHA-256 is no key's: the token stays bound, to nothing.
+    const digits: [64]u8 = @splat('A');
+    const long = try readResponse(a, 200, "{\"active\":true,\"cnf\":{\"jkt\":\"" ++ &digits ++ "\",\"x5t#S256\":\"" ++ &digits ++ "\"}}", .{});
+    try testing.expect(long.introspected.bound);
+    try expect.equal(@as(?[32]u8, null), long.introspected.jkt);
+    try expect.equal(@as(?[32]u8, null), long.introspected.x5t_s256);
     try expect.failure(error.InvalidResponse, readResponse(a, 200, "{\"active\":true,\"cnf\":{\"jkt\":7}}", .{}));
     const inactive = try readResponse(a, 200, "{\"active\":false,\"scope\":\"x\"}", .{});
     try testing.expect(!inactive.introspected.active);
