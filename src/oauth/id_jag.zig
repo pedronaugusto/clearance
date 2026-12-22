@@ -247,9 +247,7 @@ pub fn readRedemption(gpa: std.mem.Allocator, status: u16, body: []const u8, gra
         var scratch: Scratch = undefined;
         try scratch.init(gpa, body.len);
         defer scratch.deinit();
-        const wire = strand.json.parseLeaky(RedemptionWire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
-            .limits = .{ .depth = 16 },
-        }) catch |err| return switch (err) {
+        const wire = strand.json.parseLeaky(RedemptionWire, scratch.allocator(), body, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } }) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => error.InvalidResponse,
         };
@@ -273,8 +271,8 @@ fn blank(text: []const u8) bool {
 /// Whether `raw` is `resource` alone: the string, or an array of it alone.
 fn soleResource(arena: std.mem.Allocator, raw: strand.json.Raw, resource: []const u8) bool {
     // A value that is no string is read as an array below.
-    if (raw.parse([]const u8, arena, .{}, .{}) catch null) |one| return std.mem.eql(u8, one, resource);
-    const many = raw.parse([]const []const u8, arena, .{}, .{}) catch return false;
+    if (raw.parse([]const u8, arena, .{}) catch null) |one| return std.mem.eql(u8, one, resource);
+    const many = raw.parse([]const []const u8, arena, .{}) catch return false;
     return many.len == 1 and std.mem.eql(u8, many[0], resource);
 }
 

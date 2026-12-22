@@ -190,3 +190,18 @@ test "a nested JWT is verifyNested's alone: verify refuses a JWE by name, and ve
     try expect.failure(error.Encrypted, jwt.verify(void, sealed.written(), &keys, told, now, &scratch));
     try expect.equal(jws.Check.shape, diagnostics.check);
 }
+
+test "a claim the caller's type lacks is passed over, or refused when the validation asks" {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try token(&out, "{\"exp\":1800000000,\"scope\":\"read\",\"extra\":1}", "JWT");
+    const Claims = struct { exp: i64, scope: []const u8 };
+    var scratch: [4096]u8 = undefined;
+    var validation = base;
+    const read = try jwt.verify(Claims, out.written(), &keys, validation, now, &scratch);
+    try std.testing.expectEqualStrings("read", read.claims.scope);
+    validation.ignore_unknown_claims = false;
+    try expect.failure(error.InvalidClaims, jwt.verify(Claims, out.written(), &keys, validation, now, &scratch));
+    try token(&out, "{\"exp\":1800000000,\"scope\":\"read\"}", "JWT");
+    _ = try jwt.verify(Claims, out.written(), &keys, validation, now, &scratch);
+}

@@ -152,9 +152,7 @@ fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected
 
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
     // `jwt.verify` refused a claim named twice: nothing to look for again.
-    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true, .duplicates = .last }, .{
-        .limits = .{ .depth = 32 },
-    }) catch |err| return switch (err) {
+    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true, .duplicates = .last, .limits = .{ .depth = 32 } }) catch |err| return switch (err) {
         error.OutOfMemory => error.ScratchTooSmall,
         else => error.InvalidClaims,
     };

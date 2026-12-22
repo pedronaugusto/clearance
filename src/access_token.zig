@@ -121,9 +121,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
     }, now, scratch);
     var fixed: std.heap.FixedBufferAllocator = .init(verified.rest);
     // `jwt.verify` refused a claim named twice: nothing to look for again.
-    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true, .duplicates = .last }, .{
-        .limits = .{ .depth = 32 },
-    }) catch |err| {
+    const wire = strand.json.parseLeaky(WireClaims, fixed.allocator(), verified.payload, .{ .ignore_unknown_fields = true, .duplicates = .last, .limits = .{ .depth = 32 } }) catch |err| {
         const ran_out = err == error.OutOfMemory;
         diagnostics.check = if (ran_out) .scratch else .claims;
         return if (ran_out) error.ScratchTooSmall else error.InvalidClaims;
@@ -154,7 +152,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
 /// Holds a token's `cnf` to what the request proved.
 fn checkBinding(arena: std.mem.Allocator, cnf: ?strand.json.Raw, binding: Binding) error{ BoundToken, WrongBinding, InvalidClaims, ScratchTooSmall }!void {
     const raw = cnf orelse return holds(binding, null, null, false);
-    const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }, .{}) catch |err| return switch (err) {
+    const c = raw.parse(Confirmation, arena, .{ .ignore_unknown_fields = true }) catch |err| return switch (err) {
         error.OutOfMemory => error.ScratchTooSmall,
         else => error.InvalidClaims,
     };

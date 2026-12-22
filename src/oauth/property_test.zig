@@ -482,8 +482,8 @@ fn anyRequestObject(_: void, c: *shake.Case) !void {
     defer arena.deinit();
     const read: []const []const u8 = if (v.claims.resource) |raw| switch (count) {
         0 => return error.WrongResources,
-        1 => &.{try raw.parse([]const u8, arena.allocator(), .{}, .{})},
-        else => try raw.parse([]const []const u8, arena.allocator(), .{}, .{}),
+        1 => &.{try raw.parse([]const u8, arena.allocator(), .{})},
+        else => try raw.parse([]const []const u8, arena.allocator(), .{}),
     } else &.{};
     if (read.len != count) return error.WrongResources;
     for (read, resources[0..count]) |got, want| if (!std.mem.eql(u8, got, want)) return error.WrongResources;

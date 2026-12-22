@@ -235,7 +235,7 @@ pub const TokenSet = struct {
         var scratch: Scratch = undefined;
         try scratch.init(gpa, json.len);
         defer scratch.deinit();
-        const stored = strand.json.parseLeaky(Stored, scratch.allocator(), json, .{}, .{ .limits = .{ .depth = 4 } }) catch |err| return switch (err) {
+        const stored = strand.json.parseLeaky(Stored, scratch.allocator(), json, .{ .limits = .{ .depth = 4 } }) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => error.InvalidResponse,
         };
@@ -314,9 +314,7 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
     var scratch: Scratch = undefined;
     try scratch.init(gpa, body.len);
     defer scratch.deinit();
-    const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
-        .limits = .{ .depth = 16 },
-    }) catch |err| return switch (err) {
+    const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidResponse,
     };

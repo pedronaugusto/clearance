@@ -162,15 +162,15 @@ fn readContent(comptime Claims: type, arena: std.mem.Allocator, content: []const
         };
         return readSigned(Claims, arena, token, expected, signed, audience, options, scratch);
     }
-    const options_json: strand.json.ParseOptions = .{ .limits = .{ .depth = 16 } };
+    const options_json: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } };
     const owned = try arena.dupe(u8, content);
     const Subject = struct { sub: []const u8 };
-    const subject = strand.json.parseLeaky(Subject, arena, owned, .{ .ignore_unknown_fields = true }, options_json) catch |err| return switch (err) {
+    const subject = strand.json.parseLeaky(Subject, arena, owned, options_json) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidResponse,
     };
     if (!std.mem.eql(u8, subject.sub, expected.subject)) return error.WrongSubject;
-    const claims = strand.json.parseLeaky(Claims, arena, owned, .{ .ignore_unknown_fields = true }, options_json) catch |err| return switch (err) {
+    const claims = strand.json.parseLeaky(Claims, arena, owned, options_json) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidResponse,
     };
@@ -192,7 +192,7 @@ fn readSigned(comptime Claims: type, arena: std.mem.Allocator, token: []const u8
     };
     if (verified.registered.iss) |iss| if (!std.mem.eql(u8, iss, signed.issuer)) return error.InvalidSignature;
     if (!std.mem.eql(u8, verified.registered.sub.?, expected.subject)) return error.WrongSubject;
-    const claims = strand.json.parseLeaky(Claims, arena, verified.payload, .{ .ignore_unknown_fields = true }, .{ .limits = .{ .depth = 32 } }) catch |err| return switch (err) {
+    const claims = strand.json.parseLeaky(Claims, arena, verified.payload, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 32 } }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidResponse,
     };

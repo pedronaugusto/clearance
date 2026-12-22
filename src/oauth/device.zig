@@ -123,9 +123,7 @@ pub fn readAuthorization(gpa: std.mem.Allocator, status: u16, body: []const u8, 
     var scratch: Scratch = undefined;
     try scratch.init(gpa, body.len);
     defer scratch.deinit();
-    const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true }, .{
-        .limits = .{ .depth = 16 },
-    }) catch |err| return switch (err) {
+    const wire = strand.json.parseLeaky(Wire, scratch.allocator(), body, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidResponse,
     };

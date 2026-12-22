@@ -141,15 +141,15 @@ pub const KeySet = struct {
         // glint-ignore: Z026 -- the copy is a fresh allocation of the document's length
         set.document.replace(document) catch unreachable;
         const json = set.document.expose();
-        const parse_options: strand.json.ParseOptions = .{ .limits = .{ .depth = 16 } };
+        const parse_options: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } };
         const wires: []const Wire = blk: {
             const Set = struct { keys: []const strand.json.Raw };
-            if (strand.json.parseLeaky(Set, arena, json, .{ .ignore_unknown_fields = true }, parse_options)) |doc| {
+            if (strand.json.parseLeaky(Set, arena, json, parse_options)) |doc| {
                 if (doc.keys.len > options.max_keys) return error.TooManyKeys;
                 const out = try arena.alloc(Wire, doc.keys.len);
                 var kept: usize = 0;
                 for (doc.keys) |raw| {
-                    out[kept] = raw.parse(Wire, arena, .{ .ignore_unknown_fields = true }, parse_options) catch |err| switch (err) {
+                    out[kept] = raw.parse(Wire, arena, parse_options) catch |err| switch (err) {
                         error.OutOfMemory => return error.OutOfMemory,
                         else => {
                             set.skipped.getPtr(.invalid).* += 1;
@@ -160,7 +160,7 @@ pub const KeySet = struct {
                 }
                 break :blk out[0..kept];
             } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-            const one = strand.json.parseLeaky(Wire, arena, json, .{ .ignore_unknown_fields = true }, parse_options) catch |err| return switch (err) {
+            const one = strand.json.parseLeaky(Wire, arena, json, parse_options) catch |err| return switch (err) {
                 error.OutOfMemory => error.OutOfMemory,
                 else => error.InvalidDocument,
             };
@@ -280,8 +280,8 @@ pub const PrivateKey = struct {
         text.replace(document) catch unreachable;
         var arena: std.heap.ArenaAllocator = .init(gpa);
         errdefer arena.deinit();
-        const parse_options: strand.json.ParseOptions = .{ .limits = .{ .depth = 16 } };
-        const w = strand.json.parseLeaky(Wire, arena.allocator(), text.expose(), .{ .ignore_unknown_fields = true }, parse_options) catch |err| return switch (err) {
+        const parse_options: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } };
+        const w = strand.json.parseLeaky(Wire, arena.allocator(), text.expose(), parse_options) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => error.InvalidDocument,
         };
@@ -602,8 +602,8 @@ pub const PublicError = error{
 /// get. A key with private members or a secret one is refused, never read
 /// as public.
 pub fn readPublic(arena: std.mem.Allocator, document: []const u8, purpose: Purpose, min_rsa_bits: u16) PublicError!Key {
-    const parse_options: strand.json.ParseOptions = .{ .limits = .{ .depth = 8 } };
-    const w = strand.json.parseLeaky(Wire, arena, document, .{ .ignore_unknown_fields = true }, parse_options) catch |err| return switch (err) {
+    const parse_options: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 8 } };
+    const w = strand.json.parseLeaky(Wire, arena, document, parse_options) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidKey,
     };

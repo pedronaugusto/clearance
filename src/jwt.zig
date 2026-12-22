@@ -325,8 +325,7 @@ fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest
     }
     var fixed: std.heap.FixedBufferAllocator = .init(rest);
     const arena = fixed.allocator();
-    const options: strand.json.ParseOptions = .{ .limits = .{ .depth = 32 } };
-    const wire = strand.json.parseLeaky(WireRegistered, arena, payload, .{ .ignore_unknown_fields = true }, options) catch |err| return switch (err) {
+    const wire = strand.json.parseLeaky(WireRegistered, arena, payload, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 32 } }) catch |err| return switch (err) {
         error.OutOfMemory => error.ScratchTooSmall,
         else => error.InvalidClaims,
     };
@@ -335,12 +334,10 @@ fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest
     fixed.reset();
     const registered = try readRegistered(arena, wire);
     try checkRegistered(registered, inspection, now);
-    // What a parse accepts is fixed when it compiles: both readings are, and
-    // the inspection chooses.
-    const claims: Claims = if (Claims == void) {} else (if (inspection.ignore_unknown_claims)
-        strand.json.parseLeaky(Claims, arena, payload, .{ .ignore_unknown_fields = true }, options)
-    else
-        strand.json.parseLeaky(Claims, arena, payload, .{}, options)) catch |err| return switch (err) {
+    const claims: Claims = if (Claims == void) {} else strand.json.parseLeaky(Claims, arena, payload, .{
+        .ignore_unknown_fields = inspection.ignore_unknown_claims,
+        .limits = .{ .depth = 32 },
+    }) catch |err| return switch (err) {
         error.OutOfMemory => error.ScratchTooSmall,
         else => error.InvalidClaims,
     };
@@ -352,10 +349,9 @@ fn present(raw: strand.json.Raw) bool {
 }
 
 fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Registered {
-    const opts: strand.json.ParseOptions = .{};
     var r: Registered = .{};
     inline for (.{ "iss", "sub", "jti" }) |name| {
-        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, .{}, opts) catch |err| return switch (err) {
+        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, .{}) catch |err| return switch (err) {
             error.OutOfMemory => error.ScratchTooSmall,
             else => error.InvalidClaims,
         };
@@ -366,13 +362,13 @@ fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Re
     if (present(wire.aud)) {
         const raw = wire.aud;
         r.aud.present = true;
-        if (raw.parse([]const u8, arena, .{}, opts)) |one| {
+        if (raw.parse([]const u8, arena, .{})) |one| {
             const values = arena.alloc([]const u8, 1) catch return error.ScratchTooSmall;
             values[0] = one;
             r.aud.values = values;
         } else |not_one| {
             if (not_one == error.OutOfMemory) return error.ScratchTooSmall;
-            r.aud.values = raw.parse([]const []const u8, arena, .{}, opts) catch |err| return switch (err) {
+            r.aud.values = raw.parse([]const []const u8, arena, .{}) catch |err| return switch (err) {
                 error.OutOfMemory => error.ScratchTooSmall,
                 else => error.InvalidClaims,
             };

@@ -87,9 +87,7 @@ pub fn readResponse(status: u16, body: []const u8, options: ReadOptions) ReadErr
     }
     var scratch: [4096]u8 = undefined;
     var fixed: std.heap.FixedBufferAllocator = .init(&scratch);
-    const wire = strand.json.parseLeaky(Wire, fixed.allocator(), body, .{ .ignore_unknown_fields = true }, .{
-        .limits = .{ .depth = 8 },
-    }) catch return error.InvalidResponse;
+    const wire = strand.json.parseLeaky(Wire, fixed.allocator(), body, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 8 } }) catch return error.InvalidResponse;
     const uri = wire.request_uri;
     if (uri.len == 0 or uri.len > max_request_uri or wire.expires_in == 0) return error.InvalidResponse;
     for (uri) |c| if (c < 0x21 or c > 0x7e) return error.InvalidResponse;

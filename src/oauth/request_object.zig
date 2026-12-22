@@ -134,7 +134,7 @@ fn asJson(arena: std.mem.Allocator, name: []const u8, value: []const u8) std.mem
         const json = std.mem.trim(u8, value, " \t\r\n");
         if (json.len == 0 or (json[0] != '{' and json[0] != '[')) return null;
         // One JSON value and nothing after it.
-        _ = strand.json.parseLeaky(strand.json.Raw, arena, json, .{}, .{}) catch |err| return switch (err) {
+        _ = strand.json.parseLeaky(strand.json.Raw, arena, json, .{}) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => null,
         };
