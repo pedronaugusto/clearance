@@ -63,8 +63,8 @@ pub const PrivateKeyJwt = struct {
     signer: jws.Signer,
     /// The `kid` of the key in the client's published key set.
     kid: ?[]const u8 = null,
-    /// How long an assertion is good for.
-    lifetime: jwt.Duration = .literal("60s"),
+    /// How long an assertion is good for, in whole seconds.
+    lifetime: std.Io.Duration = .fromSeconds(60),
 };
 
 pub const Client = struct {
@@ -237,7 +237,7 @@ fn signAssertion(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, id: []
         .aud = context.issuer,
         .jti = @as([]const u8, &jti),
         .iat = now.raw(),
-        .exp = now.saturatingAdd(p.lifetime.convert(.second, i64, .exact)).raw(),
+        .exp = now.saturatingAdd(time.wholeSeconds(p.lifetime, .down)).raw(),
     }, p.signer) catch |err| return switch (err) {
         error.OutOfMemory, error.WriteFailed => error.OutOfMemory,
         error.InvalidKey => error.InvalidKey,

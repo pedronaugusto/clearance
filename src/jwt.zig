@@ -14,9 +14,6 @@ const jwe = @import("jwe.zig");
 const Algorithm = @import("Algorithm.zig").Algorithm;
 const Key = @import("Key.zig");
 
-/// Time spans in a validation: whole seconds, as NumericDate counts.
-pub const Duration = aegis.units.Duration(.second, u32);
-
 /// The registered claims (RFC 7519 §4.1), as a token carries them.
 pub const Registered = struct {
     iss: ?[]const u8 = null,
@@ -83,9 +80,11 @@ pub const Validation = struct {
     typ: ?[]const u8 = null,
     required: Required = .{},
     /// Clock skew forgiven on `exp`, `nbf` and `iat`; at most five minutes.
-    leeway: Duration = .literal("0s"),
-    /// When set, `iat` is required and no older than this.
-    max_age: ?Duration = null,
+    /// Counted in whole seconds, as NumericDate is: a part of one forgives
+    /// nothing.
+    leeway: std.Io.Duration = .zero,
+    /// When set, `iat` is required and no older than this, in whole seconds.
+    max_age: ?std.Io.Duration = null,
     /// Read the claims type with unknown members passed over (the default) or
     /// refused.
     ignore_unknown_claims: bool = true,
@@ -185,7 +184,7 @@ pub fn verifyNested(comptime Claims: type, io: std.Io, token: []const u8, decryp
 
 /// `verify`'s checks of a compact JWS: its signature, then its type and claims.
 fn verifySigned(comptime Claims: type, signed: []const u8, keys: []const Key, validation: Validation, now: std.Io.Timestamp, scratch: []u8, diagnostics: *jws.Diagnostics) VerifyError!Verified(Claims) {
-    aegis.assert.invariant(validation.leeway.compare(.literal("300s")) != .gt, "the leeway is at most 300s");
+    aegis.assert.invariant(time.wholeSeconds(validation.leeway, .down).compare(.literal("300s")) != .gt, "the leeway is at most 300s");
     const verified = try jws.verify(signed, keys, .{
         .algorithms = validation.algorithms,
         .max_bytes = validation.max_bytes,
@@ -258,8 +257,8 @@ pub const Inspection = struct {
     subject: ?[]const u8 = null,
     typ: ?[]const u8 = null,
     required: Required = .{},
-    leeway: Duration = .literal("0s"),
-    max_age: ?Duration = null,
+    leeway: std.Io.Duration = .zero,
+    max_age: ?std.Io.Duration = null,
     ignore_unknown_claims: bool = true,
     max_bytes: aegis.units.Bytes(usize) = .literal("16KiB"),
 };
@@ -306,7 +305,7 @@ pub const InspectError = jws.InspectError || error{
 /// never a reason to trust its content. Strings borrow from `scratch` (at
 /// least `jws.scratchLength(token.len)` bytes).
 pub fn inspect(comptime Claims: type, token: []const u8, inspection: Inspection, now: std.Io.Timestamp, scratch: []u8) InspectError!Inspected(Claims) {
-    aegis.assert.invariant(inspection.leeway.compare(.literal("300s")) != .gt, "the leeway is at most 300s");
+    aegis.assert.invariant(time.wholeSeconds(inspection.leeway, .down).compare(.literal("300s")) != .gt, "the leeway is at most 300s");
     const header = try jws.inspect(token, inspection.max_bytes, scratch);
     const read = try readClaims(Claims, header.typ, header.payload, header.rest, inspection, now);
     return .{ .header = header, .registered = read.registered, .claims = read.claims, .rest = read.rest };
@@ -393,7 +392,7 @@ pub fn numericDate(bytes: []const u8) error{InvalidClaims}!i64 {
 
 fn checkRegistered(r: Registered, v: Inspection, now: std.Io.Timestamp) ClaimsError!void {
     const today = time.NumericDate.fromRaw(time.unixSeconds(now));
-    const leeway = v.leeway.convert(.second, i64, .exact);
+    const leeway = time.wholeSeconds(v.leeway, .down);
     const required = v.required;
     if ((required.iss and r.iss == null) or (required.sub and r.sub == null) or (required.aud and !r.aud.present) or
         (required.exp and r.exp == null) or (required.nbf and r.nbf == null) or (required.iat and r.iat == null) or
@@ -415,7 +414,7 @@ fn checkRegistered(r: Registered, v: Inspection, now: std.Io.Timestamp) ClaimsEr
     if (v.max_age) |max_age| {
         const iat: time.NumericDate = .fromRaw(r.iat.?);
         if (iat.compare(today.saturatingAdd(leeway)) == .gt) return error.TooOld;
-        if (iat.saturatingDurationTo(today).compare(max_age.convert(.second, i64, .exact).saturatingAdd(leeway)) == .gt) return error.TooOld;
+        if (iat.saturatingDurationTo(today).compare(time.wholeSeconds(max_age, .down).saturatingAdd(leeway)) == .gt) return error.TooOld;
     }
 }
 

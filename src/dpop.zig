@@ -102,8 +102,8 @@ pub const Expected = struct {
     nonce: ?[]const u8 = null,
     /// How old a proof may be (§11.1), and the clock skew forgiven (at most
     /// five minutes).
-    max_age: jwt.Duration = .literal("60s"),
-    leeway: jwt.Duration = .literal("0s"),
+    max_age: std.Io.Duration = .fromSeconds(60),
+    leeway: std.Io.Duration = .zero,
     /// Where each proof's `jti` is kept for its life, so a replayed proof is
     /// refused (§11.1). Null leaves replay to the caller: a server
     /// that also checks an access token leaves it null and calls `record`
@@ -199,8 +199,8 @@ pub fn verifyProof(io: std.Io, proof: []const u8, expected: Expected, now: std.I
 }
 
 fn verifyChecked(io: std.Io, proof: []const u8, expected: Expected, now: std.Io.Timestamp, scratch: []u8, out: *Verified, diagnostics: *jws.Diagnostics) VerifyError!void {
-    const leeway = expected.leeway.convert(.second, i64, .exact);
-    aegis.assert.invariant(expected.leeway.compare(.literal("300s")) != .gt, "the leeway is at most 300s");
+    const leeway = time.wholeSeconds(expected.leeway, .down);
+    aegis.assert.invariant(leeway.compare(.literal("300s")) != .gt, "the leeway is at most 300s");
     aegis.assert.invariant(expected.algorithms.len > 0, "expected.algorithms.len > 0");
     for (expected.algorithms) |a| aegis.assert.invariant(a.family() != .hmac, "a.family() != .hmac");
 
@@ -241,7 +241,7 @@ fn verifyChecked(io: std.Io, proof: []const u8, expected: Expected, now: std.Io.
     if (!sameUri(htu, expected.htu)) return error.WrongRequest;
     const today = time.NumericDate.fromRaw(time.unixSeconds(now));
     const issued: time.NumericDate = .fromRaw(iat);
-    const max_age = expected.max_age.convert(.second, i64, .exact);
+    const max_age = time.wholeSeconds(expected.max_age, .down);
     if (issued.compare(today.saturatingAdd(leeway)) == .gt or issued.saturatingDurationTo(today).compare(max_age.saturatingAdd(leeway)) == .gt) return error.TooOld;
     if (expected.access_token) |token| {
         const ath = claims.ath orelse return error.WrongAccessToken;
@@ -271,10 +271,10 @@ pub const RecordError = error{
 /// `Expected.replay` is set, for a server that verified the proof without a
 /// set and has since found its access token valid. `max_age` and `leeway`
 /// are the ones it was verified with.
-pub fn record(io: std.Io, replay: *jwt.Replay, verified: *const Verified, max_age: jwt.Duration, leeway: jwt.Duration, now: std.Io.Timestamp) RecordError!void {
+pub fn record(io: std.Io, replay: *jwt.Replay, verified: *const Verified, max_age: std.Io.Duration, leeway: std.Io.Duration, now: std.Io.Timestamp) RecordError!void {
     const end = time.NumericDate.fromRaw(verified.iat)
-        .saturatingAdd(max_age.convert(.second, i64, .exact))
-        .saturatingAdd(leeway.convert(.second, i64, .exact))
+        .saturatingAdd(time.wholeSeconds(max_age, .down))
+        .saturatingAdd(time.wholeSeconds(leeway, .down))
         .saturatingAdd(.literal("1s"));
     const fresh = replay.record(io, jwt.replayId(&verified.thumbprint, verified.jti), end.raw(), time.unixSeconds(now)) catch |err| return switch (err) {
         error.Canceled => error.Canceled,

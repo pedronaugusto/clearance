@@ -209,11 +209,12 @@ pub const TokenSet = struct {
     }
 
     /// Whether the access token expires before `margin` from `now` has
-    /// passed: time to refresh. A token with no expiry never does.
-    pub fn expiresWithin(set: *const TokenSet, now: std.Io.Timestamp, margin: aegis.units.Duration(.second, u32)) bool {
+    /// passed: time to refresh. A part of a second in `margin` counts as a
+    /// whole one. A token with no expiry never does.
+    pub fn expiresWithin(set: *const TokenSet, now: std.Io.Timestamp, margin: std.Io.Duration) bool {
         const at = set.expires_at orelse return false;
-        const seconds: i64 = time.unixSeconds(now);
-        return seconds +| @as(i64, margin.raw()) >= at;
+        const today: time.NumericDate = .fromRaw(time.unixSeconds(now));
+        return today.saturatingAdd(time.wholeSeconds(margin, .up)).compare(.fromRaw(at)) != .lt;
     }
 
     /// Writes the set as JSON, for a store that keeps it across runs. The
@@ -368,8 +369,13 @@ test "a token response is read into a set: expiry from now, Bearer in any case, 
     try expect.equal(@as(?i64, 3610), set.expires_at);
     try testing.expectEqualStrings("tGzv3JOkF0XG5Qx2TlKWIA", set.refresh_token.?);
     try testing.expectEqualStrings("a b", set.scope.?);
-    try testing.expect(!set.expiresWithin(.{ .nanoseconds = 3000 * std.time.ns_per_s }, .literal("60s")));
-    try testing.expect(set.expiresWithin(.{ .nanoseconds = 3560 * std.time.ns_per_s }, .literal("60s")));
+    try testing.expect(!set.expiresWithin(.{ .nanoseconds = 3000 * std.time.ns_per_s }, .fromSeconds(60)));
+    try testing.expect(set.expiresWithin(.{ .nanoseconds = 3560 * std.time.ns_per_s }, .fromSeconds(60)));
+    // Part of a second is a second more; no margin is too long.
+    try testing.expect(!set.expiresWithin(.{ .nanoseconds = 3549 * std.time.ns_per_s }, .fromSeconds(60)));
+    try testing.expect(set.expiresWithin(.{ .nanoseconds = 3549 * std.time.ns_per_s }, .fromMilliseconds(60_001)));
+    try testing.expect(set.expiresWithin(.zero, .max));
+    try testing.expect(!set.expiresWithin(.{ .nanoseconds = 3609 * std.time.ns_per_s }, .fromSeconds(-1)));
 
     var refreshed = try readResponse(testing.allocator, 200, "{\"access_token\":\"n\\u0065w\",\"token_type\":\"Bearer\",\"scope\":\"a\"}", .{ .now = .{ .nanoseconds = 0 }, .requested_scope = "a b", .previous_refresh_token = "old" });
     defer refreshed.tokens.deinit();

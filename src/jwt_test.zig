@@ -25,18 +25,29 @@ fn check(claims: []const u8, validation: jwt.Validation) jwt.VerifyError!void {
 
 const base: jwt.Validation = .{ .algorithms = &.{.hs256} };
 
+test "a leeway and an age are counted in whole seconds, at any length" {
+    // Part of a second forgives nothing, and less than none is none.
+    try expect.failure(error.Expired, check("{\"exp\":1700000000}", .{ .algorithms = &.{.hs256}, .leeway = .fromMilliseconds(999) }));
+    try expect.failure(error.Expired, check("{\"exp\":1699999999}", .{ .algorithms = &.{.hs256}, .leeway = .fromMilliseconds(1999) }));
+    try check("{\"exp\":1700000001}", .{ .algorithms = &.{.hs256}, .leeway = .fromSeconds(-1) });
+    try check("{\"exp\":1800000000,\"iat\":1699999999}", .{ .algorithms = &.{.hs256}, .max_age = .fromMilliseconds(1500) });
+    try expect.failure(error.TooOld, check("{\"exp\":1800000000,\"iat\":1699999998}", .{ .algorithms = &.{.hs256}, .max_age = .fromMilliseconds(1500) }));
+    try expect.failure(error.TooOld, check("{\"exp\":1800000000,\"iat\":1699999999}", .{ .algorithms = &.{.hs256}, .max_age = .fromSeconds(-1) }));
+    try check("{\"exp\":1800000000,\"iat\":0}", .{ .algorithms = &.{.hs256}, .max_age = .max });
+}
+
 test "the time claims, with leeway" {
     try check("{\"exp\":1700000001}", base);
     try expect.failure(error.Expired, check("{\"exp\":1700000000}", base));
-    try check("{\"exp\":1699999990}", .{ .algorithms = &.{.hs256}, .leeway = .literal("11s") });
+    try check("{\"exp\":1699999990}", .{ .algorithms = &.{.hs256}, .leeway = .fromSeconds(11) });
     try expect.failure(error.NotYetValid, check("{\"exp\":1800000000,\"nbf\":1700000001}", base));
-    try check("{\"exp\":1800000000,\"nbf\":1700000001}", .{ .algorithms = &.{.hs256}, .leeway = .literal("1s") });
+    try check("{\"exp\":1800000000,\"nbf\":1700000001}", .{ .algorithms = &.{.hs256}, .leeway = .fromSeconds(1) });
     try expect.failure(error.MissingClaim, check("{}", base));
     try check("{}", .{ .algorithms = &.{.hs256}, .required = .{ .exp = false } });
     // A fraction of a second is allowed and dropped toward the past (RFC 7519 2).
-    try check("{\"exp\":1700000000.5e0}", .{ .algorithms = &.{.hs256}, .leeway = .literal("1s") });
-    try expect.failure(error.TooOld, check("{\"exp\":1800000000,\"iat\":1699990000}", .{ .algorithms = &.{.hs256}, .max_age = .literal("1h") }));
-    try check("{\"exp\":1800000000,\"iat\":1699999000}", .{ .algorithms = &.{.hs256}, .max_age = .literal("1h") });
+    try check("{\"exp\":1700000000.5e0}", .{ .algorithms = &.{.hs256}, .leeway = .fromSeconds(1) });
+    try expect.failure(error.TooOld, check("{\"exp\":1800000000,\"iat\":1699990000}", .{ .algorithms = &.{.hs256}, .max_age = .fromSeconds(3600) }));
+    try check("{\"exp\":1800000000,\"iat\":1699999000}", .{ .algorithms = &.{.hs256}, .max_age = .fromSeconds(3600) });
 }
 
 test "a registered claim of the wrong type refuses the token, never reads as absent (jsonwebtoken CVE-2026-25537)" {

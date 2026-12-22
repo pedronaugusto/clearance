@@ -551,7 +551,7 @@ pub const DeviceFlow = struct {
             const seconds: i64 = time.unixSeconds(now);
             // A request after the codes expired would only be refused.
             if (seconds +| @as(i64, flow.authorization.interval) >= flow.authorization.expires_at) return error.Expired;
-            const interval = aegis.units.Duration(.second, u32).fromRaw(flow.authorization.interval).toIoDuration();
+            const interval = std.Io.Duration.fromSeconds(flow.authorization.interval);
             const due: std.Io.Clock.Timestamp = .fromNow(io, .{ .raw = interval, .clock = .awake });
             // A timed wait may end before its deadline by a timer tick
             // (Windows times it on interrupt time, not on the awake clock),
@@ -692,7 +692,7 @@ pub fn register(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server
 
 pub const FreshOptions = struct {
     /// Refresh when the access token expires within this.
-    margin: aegis.units.Duration(.second, u32) = .literal("60s"),
+    margin: std.Io.Duration = .fromSeconds(60),
     token: TokenOptions = .{},
     /// Given the renewed tokens, the caller's to save again and to free,
     /// when the store fails to save them (`fresh` returns the store's error);
@@ -724,7 +724,7 @@ pub fn fresh(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, tokens: *
         if (!set.expiresWithin(now, options.margin)) return set;
         const sent = set.refresh_token orelse {
             // Still usable for the margin's rest; spent once past its expiry.
-            if (!set.expiresWithin(now, .literal("0s"))) return set;
+            if (!set.expiresWithin(now, .zero)) return set;
             try tokens.forget(io, key);
             set.deinit();
             return null;

@@ -20,11 +20,9 @@ const fetch = @import("fetch.zig");
 const Introspection = introspection.Introspection;
 const Introspector = @This();
 
-pub const Duration = aegis.units.Duration(.second, u32);
-
 pub const Options = struct {
-    /// The longest an answer is kept. Zero keeps none.
-    max_lifetime: Duration = .literal("60s"),
+    /// The longest an answer is kept, in whole seconds. Zero keeps none.
+    max_lifetime: std.Io.Duration = .fromSeconds(60),
     /// The most answers kept.
     max_entries: u32 = 1024,
     max_bytes: fetch.Bytes = .literal("64KiB"),
@@ -123,7 +121,7 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
         .introspected => |v| v,
     };
     const out = try clone(arena, value);
-    const longest: i64 = i.options.max_lifetime.raw();
+    const longest: i64 = time.wholeSeconds(i.options.max_lifetime, .down).raw();
     const lifetime = if (value.active and value.exp != null) @min(longest, value.exp.? -| today) else longest;
     entry.value = value;
     entry.until = uptime.saturatingAdd(.fromRaw(lifetime));

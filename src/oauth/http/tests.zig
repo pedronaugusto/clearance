@@ -1153,7 +1153,7 @@ test "a remote key set is fetched once, kept as its answer says, and fetched aga
     var http: uplink.Client = .init(gpa, .{});
     defer http.deinit(io);
     var buffer: [128]u8 = undefined;
-    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .cooldown = .literal("0s") });
+    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .cooldown = .zero });
     defer keys.deinit();
 
     var token: std.Io.Writer.Allocating = .init(gpa);
@@ -1226,6 +1226,26 @@ test "unknown kids cost one fetch per cooldown, and waiters share one fetch" {
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
     // One fetch for the eight, none for the unknown kids within the cooldown.
+    try expect.equal(@as(u32, 1), p.jwks_fetches);
+}
+
+test "a key set whose every span is the longest there is fetches once and serves" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var p: Provider = undefined;
+    try p.start(io);
+    defer p.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var buffer: [128]u8 = undefined;
+    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .lifetime = .max, .min_lifetime = .max, .max_lifetime = .max, .cooldown = .max, .stale_if_error = .max });
+    defer keys.deinit();
+    try leaseOnce(&keys, io, &http);
+    // Within the cooldown, a key the set lacks asks for no fetch.
+    var held = try keys.lease(io, &http, .missing_key);
+    held.release();
+    p.mutex.lockUncancelable(io);
+    defer p.mutex.unlock(io);
     try expect.equal(@as(u32, 1), p.jwks_fetches);
 }
 
@@ -1336,7 +1356,7 @@ test "a set past its lifetime serves while one task fetches the next" {
     defer http.deinit(io);
     var buffer: [128]u8 = undefined;
     // Due again as soon as it is fetched.
-    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .min_lifetime = .literal("0s"), .max_lifetime = .literal("0s"), .cooldown = .literal("0s") });
+    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .min_lifetime = .zero, .max_lifetime = .zero, .cooldown = .zero });
     defer keys.deinit();
     try leaseOnce(&keys, io, &http);
     var held: Provider.Held = .{};
@@ -1387,7 +1407,7 @@ test "a system clock stepped back neither stops a key set's fetches nor keeps an
     var http: uplink.Client = .init(gpa, .{});
     defer http.deinit(io);
     var buffer: [128]u8 = undefined;
-    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .cooldown = .literal("0s") });
+    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .cooldown = .zero });
     defer keys.deinit();
     var introspector = try oauth.Introspector.init(gpa, p.url(&buffer, "/introspect"), p.base, .{ .id = "rs", .credentials = .{ .client_secret_post = "pw" } }, .{});
     defer introspector.deinit();

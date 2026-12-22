@@ -89,8 +89,10 @@ CVE-2024-21643 (`jku` trusted); RFC 8725 §3.10.
 **Claims.** Registered claims are checked by type before value: a present `exp`, `nbf` or
 `iat` that is not a NumericDate, or an `aud` that is neither a string nor an array of strings,
 refuses the token, never reads as absent. `exp` is required unless the caller says otherwise;
-`iss` and `aud` are checked when the options name them; leeway is an aegis duration, 0 by
-default and at most 5 minutes. Duplicate member names refuse the token (strand's strict
+`iss` and `aud` are checked when the options name them; leeway is a `std.Io.Duration`
+counted in whole seconds, 0 by default and at most 5 minutes. A part of a second is dropped
+from what accepts more when it is longer (a leeway, an age, a lifetime) and counts as a whole
+one in a refresh margin or a cooldown. Duplicate member names refuse the token (strand's strict
 parse). Explicit typing is checked where the profile has one (`at+jwt`; an ID token's `JWT` or
 none). Answers jsonwebtoken CVE-2026-25537 and jwt-go CVE-2020-26160; RFC 8725 §3.11.
 

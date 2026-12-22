@@ -26,7 +26,7 @@ pub fn main(init: std.process.Init) !void {
         .issuer = "https://as.example",
         .audience = "https://api.example",
         .typ = "at+jwt",
-        .leeway = .literal("30s"),
+        .leeway = .fromSeconds(30),
     };
     // Verifying allocates nothing: the decoded token lives in a scratch buffer.
     var scratch: [4096]u8 = undefined;

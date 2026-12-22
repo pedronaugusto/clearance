@@ -17,8 +17,6 @@ const base64url = @import("base64url.zig");
 const Algorithm = @import("Algorithm.zig").Algorithm;
 const Key = @import("Key.zig");
 
-pub const Duration = jwt.Duration;
-
 /// What the client asked for and expects back.
 pub const Expected = struct {
     /// The algorithms the client accepts: the provider's
@@ -35,11 +33,11 @@ pub const Expected = struct {
     /// The `nonce` the authorization request sent: the token must carry it.
     nonce: ?[]const u8 = null,
     /// The `max_age` the request sent: `auth_time` must be within it.
-    max_age: ?Duration = null,
+    max_age: ?std.Io.Duration = null,
     /// The access token issued beside the ID token: its `at_hash` checked
     /// when the token has one.
     access_token: ?[]const u8 = null,
-    leeway: Duration = .literal("0s"),
+    leeway: std.Io.Duration = .zero,
     max_bytes: aegis.units.Bytes(usize) = .literal("16KiB"),
     diagnostics: ?*jws.Diagnostics = null,
 };
@@ -146,7 +144,7 @@ fn checked(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expect
 fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected, now: std.Io.Timestamp) VerifyError!Verified(Extra) {
     if (verified.header.typ) |typ| if (!jwt.mediaTypeIs(typ, "JWT")) return error.WrongType;
     const today = time.NumericDate.fromRaw(time.unixSeconds(now));
-    const leeway = expected.leeway.convert(.second, i64, .exact);
+    const leeway = time.wholeSeconds(expected.leeway, .down);
     // `iat` in the future is a token not yet made.
     if (time.NumericDate.fromRaw(verified.registered.iat.?).compare(today.saturatingAdd(leeway)) == .gt) return error.TooOld;
 
@@ -177,7 +175,7 @@ fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected
     }
     if (expected.max_age) |max_age| {
         const auth_time: time.NumericDate = .fromRaw(id.auth_time orelse return error.AuthenticationTooOld);
-        if (auth_time.saturatingDurationTo(today).compare(max_age.convert(.second, i64, .exact).saturatingAdd(leeway)) == .gt) return error.AuthenticationTooOld;
+        if (auth_time.saturatingDurationTo(today).compare(time.wholeSeconds(max_age, .down).saturatingAdd(leeway)) == .gt) return error.AuthenticationTooOld;
     }
     if (expected.access_token) |access_token| if (id.at_hash) |at_hash| {
         var buffer: [43]u8 = undefined;
@@ -265,7 +263,7 @@ test "each check refuses: issuer, audience, party, nonce, times, type" {
     // An access token is not an ID token.
     try expectRefused(error.WrongType, good, "at+jwt", test_expected);
     var aged = test_expected;
-    aged.max_age = .literal("600s");
+    aged.max_age = .fromSeconds(600);
     try expectRefused(error.AuthenticationTooOld, good, null, aged);
     try expectRefused(error.AuthenticationTooOld, "{\"iss\":\"https://op.example\",\"sub\":\"s\",\"aud\":\"app\",\"nonce\":\"n-0S6_WzA2Mj\",\"exp\":1700000600,\"iat\":1699999990}", null, aged);
 }

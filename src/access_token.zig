@@ -53,7 +53,7 @@ pub const Expected = struct {
     issuer: []const u8,
     /// This resource server's identifier (its RFC 8707 `resource`).
     audience: []const u8,
-    leeway: jwt.Duration = .literal("0s"),
+    leeway: std.Io.Duration = .zero,
     /// What the request proved: the token's `cnf` is held to it.
     binding: Binding = .{},
     max_bytes: aegis.units.Bytes(usize) = .literal("16KiB"),

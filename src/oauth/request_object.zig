@@ -23,8 +23,8 @@ pub const Options = struct {
     signer: jws.Signer,
     /// The `kid` of that key in the client's published set.
     kid: ?[]const u8 = null,
-    /// How long the object is good for; FAPI 2.0 asks for at most 60 s.
-    lifetime: jwt.Duration = .literal("60s"),
+    /// How long the object is good for, in whole seconds; FAPI 2.0 asks for at most 60 s.
+    lifetime: std.Io.Duration = .fromSeconds(60),
     /// Set when the server takes encrypted request objects: the signed
     /// object becomes the content of a compact JWE to this recipient (the
     /// server's encryption key), `cty` `JWT`.
@@ -81,15 +81,16 @@ fn sign(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, header: jws.Sig
     };
 }
 
-fn writeClaims(arena: std.mem.Allocator, w: *std.Io.Writer, io: std.Io, issuer: []const u8, request: authorize.Request, lifetime: jwt.Duration, now: std.Io.Timestamp) !void {
-    const seconds: i64 = time.unixSeconds(now);
+fn writeClaims(arena: std.mem.Allocator, w: *std.Io.Writer, io: std.Io, issuer: []const u8, request: authorize.Request, lifetime: std.Io.Duration, now: std.Io.Timestamp) !void {
+    const made: time.NumericDate = .fromRaw(time.unixSeconds(now));
+    const end = made.saturatingAdd(time.wholeSeconds(lifetime, .down));
     var jti: [pkce.length]u8 = undefined;
     pkce.random(io, &jti);
     try w.writeAll("{\"iss\":");
     try string(w, request.client_id);
     try w.writeAll(",\"aud\":");
     try string(w, issuer);
-    try w.print(",\"iat\":{d},\"nbf\":{d},\"exp\":{d},\"jti\":", .{ seconds, seconds, seconds + @as(i64, lifetime.raw()) });
+    try w.print(",\"iat\":{d},\"nbf\":{d},\"exp\":{d},\"jti\":", .{ made.raw(), made.raw(), end.raw() });
     try string(w, &jti);
     var it: authorize.Params = .{ .request = request };
     while (it.next()) |pair| {

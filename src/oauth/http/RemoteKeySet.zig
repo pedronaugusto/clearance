@@ -25,27 +25,27 @@ const time = clearance.time;
 const Key = clearance.Key;
 const RemoteKeySet = @This();
 
-pub const Duration = aegis.units.Duration(.second, u32);
-
+/// Spans are counted in whole seconds: a part of one is dropped from a
+/// lifetime, and is one more in `cooldown`.
 pub const Options = struct {
     /// How the set is read: `secrets` is always off, a published set holds
     /// public keys.
     keys: jwk.Options = .{},
     /// The lifetime when the answer says none.
-    lifetime: Duration = .literal("1h"),
+    lifetime: std.Io.Duration = .fromSeconds(60 * 60),
     /// What the answer's lifetime is clamped to: a set is kept at least
     /// `min_lifetime` (a `no-store` key server is not asked per token) and at
     /// most `max_lifetime` (a rotation is seen within it).
-    min_lifetime: Duration = .literal("5m"),
-    max_lifetime: Duration = .literal("24h"),
+    min_lifetime: std.Io.Duration = .fromSeconds(5 * 60),
+    max_lifetime: std.Io.Duration = .fromSeconds(24 * 60 * 60),
     /// The least time between two fetches: what an unknown `kid`, or a
     /// failing key server, costs at most.
-    cooldown: Duration = .literal("60s"),
+    cooldown: std.Io.Duration = .fromSeconds(60),
     /// How long past its expiry a set is still used while it is fetched
     /// again and while fetches fail (.NET's last known good). Zero refuses
     /// every token once the set has expired and its key server does not
     /// answer.
-    stale_if_error: Duration = .literal("1h"),
+    stale_if_error: std.Io.Duration = .fromSeconds(60 * 60),
     /// With no timeout here nor on the client, a key server that never
     /// answers holds the task that fetches until its cancel, and with it
     /// every task that waits for that fetch: one with no set to use, or with
@@ -175,7 +175,7 @@ pub fn lease(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, want: Want) (Le
                 waited = guard.value().outcomes != before;
                 continue;
             }
-            const cooling = if (state.last_attempt) |at| at.saturatingDurationTo(now).compare(r.options.cooldown.convert(.second, i64, .exact)) == .lt else false;
+            const cooling = if (state.last_attempt) |at| at.saturatingDurationTo(now).compare(time.wholeSeconds(r.options.cooldown, .up)) == .lt else false;
             if (cooling) return usableOr(state, now);
             state.fetching = true;
             defer state.last_attempt = now;
@@ -226,9 +226,9 @@ fn fetchSet(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, now: time.Uptime
     var set = try jwk.KeySet.parse(r.gpa, answer.body, r.options.keys);
     errdefer set.deinit();
     const lifetime: i64 = std.math.clamp(
-        @as(i64, answer.fresh_for orelse r.options.lifetime.raw()),
-        @as(i64, r.options.min_lifetime.raw()),
-        @as(i64, r.options.max_lifetime.raw()),
+        @as(i64, answer.fresh_for orelse time.wholeSeconds(r.options.lifetime, .down).raw()),
+        time.wholeSeconds(r.options.min_lifetime, .down).raw(),
+        time.wholeSeconds(r.options.max_lifetime, .down).raw(),
     );
     const fresh_until = now.saturatingAdd(.fromRaw(lifetime));
     const s = try r.gpa.create(Snapshot);
@@ -237,7 +237,7 @@ fn fetchSet(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, now: time.Uptime
         .set = set,
         .refs = .init(.fromRaw(1)),
         .fresh_until = fresh_until,
-        .usable_until = fresh_until.saturatingAdd(r.options.stale_if_error.convert(.second, i64, .exact)),
+        .usable_until = fresh_until.saturatingAdd(time.wholeSeconds(r.options.stale_if_error, .down)),
     };
     return s;
 }

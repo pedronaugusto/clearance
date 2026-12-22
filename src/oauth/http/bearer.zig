@@ -71,7 +71,7 @@ pub const Dpop = struct {
     /// recorded once its access token is found valid: requests without one
     /// take no place.
     replay: ?*clearance.jwt.Replay = null,
-    max_age: clearance.jwt.Duration = .literal("60s"),
+    max_age: std.Io.Duration = .fromSeconds(60),
     /// The nonce proofs must carry, when the resource gives them (§9); the
     /// caller rotates it. A proof without it is answered `use_dpop_nonce`
     /// with it in `DPoP-Nonce`.
@@ -124,7 +124,7 @@ pub const Verifier = struct {
     /// Where this resource's metadata is, named in every challenge.
     resource_metadata: ?[]const u8 = null,
     realm: ?[]const u8 = null,
-    leeway: clearance.jwt.Duration = .literal("0s"),
+    leeway: std.Io.Duration = .zero,
     max_token_bytes: jws.Bytes = .literal("16KiB"),
     /// Set to take DPoP-bound tokens (RFC 9449 §7); null takes bearer tokens
     /// alone, a bound one refused.
@@ -257,7 +257,7 @@ pub const Verifier = struct {
             .introspected => |i| i,
         };
         const today = time.NumericDate.fromRaw(time.unixSeconds(now));
-        const leeway = v.leeway.convert(.second, i64, .exact);
+        const leeway = time.wholeSeconds(v.leeway, .down);
         if (!i.active) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "inactive", null);
         access_token.holds(binding, i.jkt, i.x5t_s256, i.bound and i.jkt == null and i.x5t_s256 == null) catch |err| return v.refuse(arena, .unauthorized, scheme, .invalid_token, switch (err) {
             error.BoundToken => "bound",

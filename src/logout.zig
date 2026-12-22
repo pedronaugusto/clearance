@@ -25,7 +25,7 @@ pub const Expected = struct {
     issuer: []const u8,
     /// This relying party: `aud` must contain it.
     client_id: []const u8,
-    leeway: jwt.Duration = .literal("0s"),
+    leeway: std.Io.Duration = .zero,
     /// Where each token's `jti` is kept until its `exp`, so a token replayed
     /// is refused (§2.6, step 8). Null leaves replay to the caller.
     replay: ?*jwt.Replay = null,
@@ -111,7 +111,7 @@ pub fn verifyToken(io: std.Io, token: []const u8, keys: []const Key, expected: E
     const jti = verified.registered.jti.?;
     const exp = verified.registered.exp.?;
     if (expected.replay) |replay| {
-        const leeway = expected.leeway.convert(.second, i64, .exact);
+        const leeway = time.wholeSeconds(expected.leeway, .down);
         const until = time.NumericDate.fromRaw(exp).saturatingAdd(leeway).saturatingAdd(.literal("1s"));
         const fresh = replay.record(io, jwt.replayId(expected.issuer, jti), until.raw(), time.unixSeconds(now)) catch |err| switch (err) {
             error.Canceled => return error.Canceled,

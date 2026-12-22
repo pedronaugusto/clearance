@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `jwt.Duration`, `id_token.Duration`, `oauth.RemoteKeySet.Duration` and `oauth.Introspector.Duration` are gone: every span is a `std.Io.Duration`. That is every `leeway` and `max_age`, the `lifetime` of `oauth.client_auth.PrivateKeyJwt` and `oauth.request_object.Options`, the five spans of `oauth.RemoteKeySet.Options`, `oauth.Introspector.Options.max_lifetime`, `oauth.FreshOptions.margin`, and what `dpop.record` and `oauth.TokenSet.expiresWithin` take. Write `.fromSeconds(30)` for `.literal("30s")`. A span is counted in whole seconds: a part of one is dropped, and counts as a whole one in a margin and in `cooldown`. A negative span is zero, and the longest one overflows nothing.
+
+### Added
+
+- `clearance.time.Span` and `clearance.time.wholeSeconds`: a `std.Io.Duration` in the whole seconds a token's dates are counted in.
+
 ## [0.6.1] - 2026-12-22
 
 ### Changed

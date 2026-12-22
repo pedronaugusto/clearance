@@ -120,7 +120,7 @@ pub const ReadOptions = struct {
     /// When the answer arrived: the ID-JAG's times are checked against it.
     now: std.Io.Timestamp,
     /// Clock skew forgiven on an `iat` in the future.
-    leeway: clearance.jwt.Duration = .literal("60s"),
+    leeway: std.Io.Duration = .fromSeconds(60),
     max_bytes: aegis.units.Bytes(usize) = .literal("64KiB"),
 };
 
@@ -178,7 +178,7 @@ pub fn readIssued(gpa: std.mem.Allocator, status: u16, body: []const u8, request
     // of them could spend at another.
     if (registered.aud.values.len != 1) return error.WrongAudience;
     if (blank(registered.sub.?) or blank(registered.jti.?)) return error.MissingClaim;
-    const latest = time.NumericDate.fromRaw(time.unixSeconds(options.now)).saturatingAdd(options.leeway.convert(.second, i64, .exact));
+    const latest = time.NumericDate.fromRaw(time.unixSeconds(options.now)).saturatingAdd(time.wholeSeconds(options.leeway, .down));
     if (time.NumericDate.fromRaw(registered.iat.?).compare(latest) == .gt) return error.TooOld;
     const claims = read.claims;
     var rest: std.heap.FixedBufferAllocator = .init(read.rest);
