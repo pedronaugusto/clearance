@@ -194,7 +194,8 @@ token's `cnf.jkt` must be its thumbprint, so the key proves possession, never tr
 must be public and asymmetric, its `alg` allowed by the caller. `htu` is compared after RFC
 9449 §4.3's normalization, `htm` exactly; `iat` within `max_age` (60 s) and the leeway; the
 `jti` recorded in a `jwt.Replay` until `iat + max_age`, so a replayed proof is refused within
-its life (as Nimbus checks); `ath` compared in constant time. Token, PAR and refresh requests
+its life (as Nimbus checks), by a resource server once the access token is valid (`dpop.record`),
+so that only holders of valid tokens take the set's places; `ath` compared in constant time. Token, PAR and refresh requests
 retry once on `use_dpop_nonce`.
 
 **PAR.** `AuthorizationFlow.push` sends the authorization parameters from the one list

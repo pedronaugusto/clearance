@@ -105,7 +105,10 @@ pub const Expected = struct {
     max_age: jwt.Duration = .literal("60s"),
     leeway: jwt.Duration = .literal("0s"),
     /// Where each proof's `jti` is kept for its life, so a replayed proof is
-    /// refused (§11.1). Null leaves replay to the caller.
+    /// refused (§11.1). Null leaves replay to the caller: a server
+    /// that also checks an access token leaves it null and calls `record`
+    /// once the token is valid, so only holders of valid tokens take a place
+    /// in the set.
     replay: ?*jwt.Replay = null,
     max_bytes: aegis.units.Bytes(usize) = .literal("8KiB"),
     min_rsa_bits: u16 = 2048,
@@ -247,15 +250,33 @@ fn verifyChecked(io: std.Io, proof: []const u8, expected: Expected, now: std.Io.
         if (!std.mem.eql(u8, given, nonce)) return error.UseNonce;
     }
     out.thumbprint = jwk.thumbprint(out.key);
-    if (expected.replay) |replay| {
-        const fresh = replay.record(io, jwt.replayId(&out.thumbprint, jti), issued.saturatingAdd(max_age).saturatingAdd(leeway).saturatingAdd(.literal("1s")).raw(), today.raw()) catch |err| switch (err) {
-            error.Canceled => return error.Canceled,
-            error.Full => return error.ReplayFull,
-        };
-        if (!fresh) return error.Replayed;
-    }
     out.jti = jti;
     out.iat = iat;
+    if (expected.replay) |replay| try record(io, replay, out, expected.max_age, expected.leeway, now);
+}
+
+pub const RecordError = error{
+    /// This proof was presented before (its `jti`, within its life).
+    Replayed,
+    /// The replay set has no room: refused rather than forgotten.
+    ReplayFull,
+} || std.Io.Cancelable;
+
+/// Records a verified proof in `replay` for its life, refused when it is
+/// there already (§11.1): what `verifyProof` does last when
+/// `Expected.replay` is set, for a server that verified the proof without a
+/// set and has since found its access token valid. `max_age` and `leeway`
+/// are the ones it was verified with.
+pub fn record(io: std.Io, replay: *jwt.Replay, verified: *const Verified, max_age: jwt.Duration, leeway: jwt.Duration, now: std.Io.Timestamp) RecordError!void {
+    const end = time.NumericDate.fromRaw(verified.iat)
+        .saturatingAdd(max_age.convert(.second, i64, .exact))
+        .saturatingAdd(leeway.convert(.second, i64, .exact))
+        .saturatingAdd(.literal("1s"));
+    const fresh = replay.record(io, jwt.replayId(&verified.thumbprint, verified.jti), end.raw(), time.unixSeconds(now)) catch |err| return switch (err) {
+        error.Canceled => error.Canceled,
+        error.Full => error.ReplayFull,
+    };
+    if (!fresh) return error.Replayed;
 }
 
 /// `uri` without its query and fragment.

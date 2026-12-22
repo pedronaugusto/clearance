@@ -841,6 +841,29 @@ test "DPoP: the server's nonce learned and sent again, a bound token, its proof 
     var second = try session.headers(gpa, io, "GET", target, set);
     defer second.deinit();
     _ = (try verifier.check(io, &http, arena, .{ .authorization = second.authorization.expose(), .dpop = &.{second.dpop}, .method = "GET", .url = target }, &.{})).allowed;
+
+    // Only a valid token's proof takes a place in the replay set.
+    var one: clearance.jwt.MemoryReplay = try .init(gpa, 1);
+    defer one.deinit();
+    verifier.dpop.?.replay = &one.replay;
+    var unknown = try oauth.TokenSet.init(gpa, .{ .access_token = "x", .token_type = .dpop });
+    defer unknown.deinit();
+    for (0..3) |_| {
+        var u = try session.headers(gpa, io, "GET", target, &unknown);
+        defer u.deinit();
+        const refused = (try verifier.check(io, &http, arena, .{ .authorization = u.authorization.expose(), .dpop = &.{u.dpop}, .method = "GET", .url = target }, &.{})).refused;
+        try expect.equal(oauth.errors.Code.invalid_token, refused.dpop.?.@"error".?);
+    }
+    var valid = try session.headers(gpa, io, "GET", target, set);
+    defer valid.deinit();
+    const request: oauth.bearer.Request = .{ .authorization = valid.authorization.expose(), .dpop = &.{valid.dpop}, .method = "GET", .url = target };
+    _ = (try verifier.check(io, &http, arena, request, &.{})).allowed;
+    const twice = (try verifier.check(io, &http, arena, request, &.{})).refused;
+    try testing.expectEqualStrings("replay", twice.dpop.?.error_description.?);
+    // Another valid proof finds no place: the server's to answer for.
+    var third = try session.headers(gpa, io, "GET", target, set);
+    defer third.deinit();
+    try expect.failure(error.Unavailable, verifier.check(io, &http, arena, .{ .authorization = third.authorization.expose(), .dpop = &.{third.dpop}, .method = "GET", .url = target }, &.{}));
 }
 
 test "UserInfo: JSON for the ID token's subject, a signed answer, a DPoP token sent again with the nonce; a refusal read from the challenge" {

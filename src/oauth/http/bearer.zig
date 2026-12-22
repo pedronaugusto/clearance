@@ -67,7 +67,9 @@ pub const Request = struct {
 pub const Dpop = struct {
     /// The asymmetric algorithms accepted for proofs.
     algorithms: []const Algorithm,
-    /// Where proofs' `jti`s are kept for their life (RFC 9449 §11.1).
+    /// Where proofs' `jti`s are kept for their life (RFC 9449 §11.1), each
+    /// recorded once its access token is found valid: requests without one
+    /// take no place.
     replay: ?*clearance.jwt.Replay = null,
     max_age: clearance.jwt.Duration = .literal("60s"),
     /// The nonce proofs must carry, when the resource gives them (§9); the
@@ -149,6 +151,7 @@ pub const Verifier = struct {
             std.crypto.hash.sha2.Sha256.hash(der, &h, .{});
             binding.mtls = h;
         }
+        var proved: ?*const dpop.Verified = null;
         if (scheme == .dpop) {
             const d = v.dpop.?;
             if (request.dpop.len != 1) return v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "one DPoP proof", null);
@@ -163,14 +166,13 @@ pub const Verifier = struct {
                 .nonce = d.nonce,
                 .max_age = d.max_age,
                 .leeway = v.leeway,
-                .replay = d.replay,
                 .diagnostics = &diagnostics,
             }, now, scratch, proof) catch |err| return switch (err) {
-                error.ReplayFull => error.Unavailable,
                 error.UseNonce => v.refuse(arena, .unauthorized, .dpop, .use_dpop_nonce, null, null),
                 else => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, @tagName(diagnostics.check), null),
             };
             binding.dpop = proof.thumbprint;
+            proved = proof;
         }
         const principal = switch (v.source) {
             .keys => |k| try v.checkJwt(io, http, arena, k.set, k.algorithms, token, binding, scheme, now),
@@ -179,6 +181,11 @@ pub const Verifier = struct {
         const p = switch (principal) {
             .allowed => |p| p,
             .refused => return principal,
+        };
+        if (proved) |proof| if (v.dpop.?.replay) |replay| dpop.record(io, replay, proof, v.dpop.?.max_age, v.leeway, now) catch |err| return switch (err) {
+            error.Replayed => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "replay", null),
+            error.ReplayFull => error.Unavailable,
+            error.Canceled => error.Canceled,
         };
         if (!access_token.hasScopes(p.scope, scopes)) {
             const needed = try std.mem.join(arena, " ", scopes);
