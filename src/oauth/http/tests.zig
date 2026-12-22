@@ -74,7 +74,7 @@ const Provider = struct {
         p.port = p.listener.socket.address.getPort();
         p.base = try std.mem.print(&p.base_buffer, "http://127.0.0.1:{d}", .{p.port});
         p.answer.provider = p;
-        p.http = .init(testing.allocator, .{}, &p.answer.handler);
+        p.http = .init(testing.allocator, &p.answer.handler, .{});
         p.serving = io.concurrent(uplink.Server.serve, .{ &p.http, io, &p.listener }) catch return error.SkipZigTest;
     }
 
