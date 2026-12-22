@@ -155,10 +155,9 @@ pub const Verifier = struct {
         if (scheme == .dpop) {
             const d = v.dpop.?;
             if (request.dpop.len != 1) return v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "one DPoP proof", null);
-            const scratch = try arena.alloc(u8, jws.scratchLength(request.dpop[0].len));
-            const proof = try arena.create(dpop.Verified);
+            const text = request.dpop[0];
             var diagnostics: jws.Diagnostics = .{};
-            dpop.verifyProof(io, request.dpop[0], .{
+            const expected: dpop.Expected = .{
                 .algorithms = d.algorithms,
                 .htm = request.method,
                 .htu = request.url,
@@ -167,7 +166,12 @@ pub const Verifier = struct {
                 .max_age = d.max_age,
                 .leeway = v.leeway,
                 .diagnostics = &diagnostics,
-            }, now, scratch, proof) catch |err| return switch (err) {
+            };
+            // Held to its bound before room is made for it.
+            if (expected.max_bytes.compare(.fromRaw(text.len)) == .lt) return v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "size", null);
+            const scratch = try arena.alloc(u8, jws.scratchLength(text.len));
+            const proof = try arena.create(dpop.Verified);
+            dpop.verifyProof(io, text, expected, now, scratch, proof) catch |err| return switch (err) {
                 error.UseNonce => v.refuse(arena, .unauthorized, .dpop, .use_dpop_nonce, null, null),
                 else => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, @tagName(diagnostics.check), null),
             };

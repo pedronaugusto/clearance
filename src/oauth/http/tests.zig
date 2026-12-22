@@ -871,6 +871,13 @@ test "DPoP: the server's nonce learned and sent again, a bound token, its proof 
     var third = try session.headers(gpa, io, "GET", target, set);
     defer third.deinit();
     try expect.failure(error.Unavailable, verifier.check(io, &http, arena, .{ .authorization = third.authorization.expose(), .dpop = &.{third.dpop}, .method = "GET", .url = target }, &.{}));
+
+    // A proof past its bound is refused before room is made to read it.
+    const long: [20_000]u8 = @splat('a');
+    var room: [8192]u8 = undefined;
+    var small: std.heap.FixedBufferAllocator = .init(&room);
+    const oversized = (try verifier.check(io, &http, small.allocator(), .{ .authorization = valid.authorization.expose(), .dpop = &.{&long}, .method = "GET", .url = target }, &.{})).refused;
+    try testing.expectEqualStrings("size", oversized.dpop.?.error_description.?);
 }
 
 test "UserInfo: JSON for the ID token's subject, a signed answer, a DPoP token sent again with the nonce; a refusal read from the challenge" {
