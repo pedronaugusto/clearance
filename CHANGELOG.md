@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.fresh` answered `invalid_grant` reads the store again: when another task has renewed the tokens since, it uses what that task saved, and forgets the entry only while it holds the refresh token refused.
 - `oauth.fresh` saves renewed tokens whatever cancel lands meanwhile; the cancel is met after.
 - `dpop.Session.headers` wipes and frees the access token's copy when its last allocation fails.
+- A device authorization's `user_code`, `verification_uri` and `verification_uri_complete` hold no control character, C1's (U+0080 to U+009F) among them: an answer with one is `InvalidResponse`.
 
 ## [0.5.1] - 2026-12-21
 

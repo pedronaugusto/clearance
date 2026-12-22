@@ -84,7 +84,10 @@ fn anyDeviceAuthorization(_: void, c: *shake.Case) !void {
         .authorization => |*a| {
             defer a.deinit();
             if (a.device_code.len == 0 or a.user_code.len == 0 or a.user_code.len > oauth.device.max_user_code) return error.BadCode;
-            for (a.user_code) |byte| if (byte < 0x20 or byte == 0x7f) return error.ControlByte;
+            for ([_][]const u8{ a.user_code, a.verification_uri, a.verification_uri_complete orelse "" }) |shown| {
+                var it = (try std.unicode.Utf8View.init(shown)).iterator();
+                while (it.nextCodepoint()) |point| if (point < 0x20 or (point >= 0x7f and point < 0xa0)) return error.ControlCharacter;
+            }
             _ = try oauth.url.endpoint(a.verification_uri);
             if (a.verification_uri_complete) |u| _ = try oauth.url.endpoint(u);
             if (a.interval < 1 or a.expires_at < 0) return error.BadTimes;

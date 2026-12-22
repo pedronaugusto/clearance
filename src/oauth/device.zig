@@ -129,11 +129,14 @@ pub fn readAuthorization(gpa: std.mem.Allocator, status: u16, body: []const u8, 
         else => error.InvalidResponse,
     };
     if (wire.device_code.len == 0) return error.InvalidResponse;
-    if (!printable(wire.user_code)) return error.InvalidResponse;
-    // Shown to a person: a link elsewhere than HTTPS is no place to send them.
+    if (wire.user_code.len == 0 or wire.user_code.len > max_user_code or !printable(wire.user_code)) return error.InvalidResponse;
+    // Shown to a person: a link elsewhere than HTTPS is no place to send
+    // them, and it is written to the same screen as the code.
     const verification_uri = wire.verification_uri orelse wire.verification_url orelse return error.InvalidResponse;
-    _ = url.endpoint(verification_uri) catch return error.InvalidResponse;
-    if (wire.verification_uri_complete) |complete| _ = url.endpoint(complete) catch return error.InvalidResponse;
+    for ([_]?[]const u8{ verification_uri, wire.verification_uri_complete }) |uri| if (uri) |link| {
+        _ = url.endpoint(link) catch return error.InvalidResponse;
+        if (!printable(link)) return error.InvalidResponse;
+    };
 
     const strings = [_]?[]const u8{ wire.device_code, wire.user_code, verification_uri, wire.verification_uri_complete };
     var total: usize = 0;
@@ -166,14 +169,13 @@ pub fn readAuthorization(gpa: std.mem.Allocator, status: u16, body: []const u8, 
     } };
 }
 
-/// A code a person reads and types, printed to a screen or a terminal: not
-/// empty, at most `max_user_code` bytes, UTF-8 without control characters
-/// (a terminal escape in a hostile server's code would be written to the
-/// user's terminal).
-fn printable(code: []const u8) bool {
-    if (code.len == 0 or code.len > max_user_code) return false;
-    if (!std.unicode.utf8ValidateSlice(code)) return false;
-    for (code) |c| if (c < 0x20 or c == 0x7f) return false;
+/// Text a person reads on a screen or a terminal: UTF-8 without control
+/// characters, C0's, DEL or C1's (a terminal escape in a hostile server's
+/// answer would be written to the user's terminal).
+fn printable(text: []const u8) bool {
+    const view = std.unicode.Utf8View.init(text) catch return false;
+    var it = view.iterator();
+    while (it.nextCodepoint()) |c| if (c < 0x20 or (c >= 0x7f and c < 0xa0)) return false;
     return true;
 }
 
@@ -223,6 +225,10 @@ test "an answer that is not a device authorization is refused" {
         "{\"device_code\":\"d\",\"user_code\":\"u\",\"verification_uri\":\"https://a.example/d\",\"verification_uri_complete\":\"data:x\",\"expires_in\":60}",
         // A code that would write to the person's terminal.
         "{\"device_code\":\"d\",\"user_code\":\"\\u001b[2J\",\"verification_uri\":\"https://a.example/d\",\"expires_in\":60}",
+        "{\"device_code\":\"d\",\"user_code\":\"\\u009b2J\",\"verification_uri\":\"https://a.example/d\",\"expires_in\":60}",
+        "{\"device_code\":\"d\",\"user_code\":\"\\u007f\",\"verification_uri\":\"https://a.example/d\",\"expires_in\":60}",
+        "{\"device_code\":\"d\",\"user_code\":\"u\",\"verification_uri\":\"https://a.example/\\u009b2J\",\"expires_in\":60}",
+        "{\"device_code\":\"d\",\"user_code\":\"u\",\"verification_uri\":\"https://a.example/d\",\"verification_uri_complete\":\"https://a.example/d?\\u0085\",\"expires_in\":60}",
         "{\"device_code\":\"d\",\"user_code\":\"\",\"verification_uri\":\"https://a.example/d\",\"expires_in\":60}",
         "[]",
     };
