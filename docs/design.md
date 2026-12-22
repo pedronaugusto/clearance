@@ -161,8 +161,11 @@ have renewed the set, and a save is never cut short by a cancel. A 403 `insuffic
 **Resource server.** `bearer.Verifier` reads `Authorization: Bearer` (never the query
 parameter, the form body only when asked), checks a JWT access token through a key set or
 asks introspection (cached until the earlier of `exp` and a bound), and writes the answer: 401
-with `resource_metadata` (RFC 9728 §5.1), 403 `insufficient_scope` with the scope needed. A
-token bound by `cnf` is checked against `access_token.Expected.binding` (`.dpop(thumbprint)`,
+with `resource_metadata` (RFC 9728 §5.1), 403 `insufficient_scope` with the scope needed.
+`check` is `verify`, which reads the token and records its proof once per request, then `grants`,
+which asks the principal for scopes with no network, as often as a request learns of one. A
+resource that takes DPoP names its replay set or writes null: there is no default. A token
+bound by `cnf` is checked against `access_token.Expected.binding` (`.dpop(thumbprint)`,
 `.mtls(certificate hash)`); `.none` refuses a bound token, and a bound token presented as
 Bearer is refused.
 

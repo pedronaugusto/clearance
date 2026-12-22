@@ -30,8 +30,10 @@ pub const Source = union(enum) {
     introspection: *Introspector,
 };
 
-/// Who the token speaks for. Strings live in the arena `check` was given.
+/// Who the token speaks for. Strings live in the arena `verify` was given.
 pub const Principal = struct {
+    /// What the token was presented as: a refusal answers in it.
+    scheme: Scheme,
     subject: ?[]const u8 = null,
     client_id: ?[]const u8 = null,
     /// Space-separated.
@@ -69,8 +71,10 @@ pub const Dpop = struct {
     algorithms: []const Algorithm,
     /// Where proofs' `jti`s are kept for their life (RFC 9449 §11.1), each
     /// recorded once its access token is found valid: requests without one
-    /// take no place.
-    replay: ?*clearance.jwt.Replay = null,
+    /// take no place. Null records none: the same proof is accepted again
+    /// for as long as `max_age` and the leeway let it, unless the caller
+    /// stops it (a `nonce` it uses once).
+    replay: ?*clearance.jwt.Replay,
     max_age: std.Io.Duration = .fromSeconds(60),
     /// The nonce proofs must carry, when the resource gives them (§9); the
     /// caller rotates it. A proof without it is answered `use_dpop_nonce`
@@ -131,18 +135,43 @@ pub const Verifier = struct {
     dpop: ?Dpop = null,
 
     /// Checks `request` for a token valid here that grants every scope of
-    /// `scopes`: a bearer token, or a DPoP token with its proof.
+    /// `scopes`: `verify`, then `grants`. A request that learns its scopes
+    /// later, or asks for them more than once, calls the two itself.
     pub fn check(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, request: Request, scopes: []const []const u8) CheckError!Outcome {
+        const outcome = try v.verify(io, http, arena, request);
+        switch (outcome) {
+            .refused => {},
+            .allowed => |p| if (try v.grants(arena, &p, scopes)) |missing| return .{ .refused = missing },
+        }
+        return outcome;
+    }
+
+    /// Whether `p`, whom `verify` allowed, holds every scope of `scopes`:
+    /// null when it does, otherwise the 403 naming them all, in the scheme
+    /// the token was presented with. Asks nothing of the network and records
+    /// nothing, so any number of times for one request. The refusal lives in
+    /// `arena`.
+    pub fn grants(v: *const Verifier, arena: std.mem.Allocator, p: *const Principal, scopes: []const []const u8) std.mem.Allocator.Error!?Refusal {
+        if (access_token.hasScopes(p.scope, scopes)) return null;
+        const needed = try std.mem.join(arena, " ", scopes);
+        return try v.refusal(arena, .forbidden, p.scheme, .insufficient_scope, null, needed);
+    }
+
+    /// Checks `request` for a token valid here, whatever it grants: a bearer
+    /// token, or a DPoP token with its proof, which is then recorded in
+    /// `Dpop.replay`. Once per request: with a replay set, a second call
+    /// refuses the request's proof as a replay.
+    pub fn verify(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, request: Request) CheckError!Outcome {
         const presented = switch (credentials(request.authorization)) {
-            .none => return v.refuse(arena, .unauthorized, .bearer, null, null, null),
-            .malformed => return v.refuse(arena, .bad_request, .bearer, .invalid_request, "malformed Authorization", null),
+            .none => return v.refuse(arena, .unauthorized, .bearer, null, null),
+            .malformed => return v.refuse(arena, .bad_request, .bearer, .invalid_request, "malformed Authorization"),
             .token => |t| t,
         };
         const scheme = presented.scheme;
         // A resource without DPoP reads another scheme as no token.
-        if (scheme == .dpop and v.dpop == null) return v.refuse(arena, .unauthorized, .bearer, null, null, null);
+        if (scheme == .dpop and v.dpop == null) return v.refuse(arena, .unauthorized, .bearer, null, null);
         const token = presented.token;
-        if (v.max_token_bytes.compare(.fromRaw(token.len)) == .lt) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "size", null);
+        if (v.max_token_bytes.compare(.fromRaw(token.len)) == .lt) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "size");
         const now = std.Io.Clock.real.now(io);
 
         var binding: access_token.Binding = .{};
@@ -154,7 +183,7 @@ pub const Verifier = struct {
         var proved: ?*const dpop.Verified = null;
         if (scheme == .dpop) {
             const d = v.dpop.?;
-            if (request.dpop.len != 1) return v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "one DPoP proof", null);
+            if (request.dpop.len != 1) return v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "one DPoP proof");
             const text = request.dpop[0];
             var diagnostics: jws.Diagnostics = .{};
             const expected: dpop.Expected = .{
@@ -168,34 +197,27 @@ pub const Verifier = struct {
                 .diagnostics = &diagnostics,
             };
             // Held to its bound before room is made for it.
-            if (expected.max_bytes.compare(.fromRaw(text.len)) == .lt) return v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "size", null);
+            if (expected.max_bytes.compare(.fromRaw(text.len)) == .lt) return v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "size");
             const scratch = try arena.alloc(u8, jws.scratchLength(text.len));
             const proof = try arena.create(dpop.Verified);
             dpop.verifyProof(io, text, expected, now, scratch, proof) catch |err| return switch (err) {
-                error.UseNonce => v.refuse(arena, .unauthorized, .dpop, .use_dpop_nonce, null, null),
-                else => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, @tagName(diagnostics.check), null),
+                error.UseNonce => v.refuse(arena, .unauthorized, .dpop, .use_dpop_nonce, null),
+                else => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, @tagName(diagnostics.check)),
             };
             binding.dpop = proof.thumbprint;
             proved = proof;
         }
-        const principal = switch (v.source) {
+        const outcome = switch (v.source) {
             .keys => |k| try v.checkJwt(io, http, arena, k.set, k.algorithms, token, binding, scheme, now),
             .introspection => |i| try v.checkIntrospected(io, http, arena, i, token, binding, scheme, now),
         };
-        const p = switch (principal) {
-            .allowed => |p| p,
-            .refused => return principal,
-        };
+        if (outcome == .refused) return outcome;
         if (proved) |proof| if (v.dpop.?.replay) |replay| dpop.record(io, replay, proof, v.dpop.?.max_age, v.leeway, now) catch |err| return switch (err) {
-            error.Replayed => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "replay", null),
+            error.Replayed => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "replay"),
             error.ReplayFull => error.Unavailable,
             error.Canceled => error.Canceled,
         };
-        if (!access_token.hasScopes(p.scope, scopes)) {
-            const needed = try std.mem.join(arena, " ", scopes);
-            return v.refuse(arena, .forbidden, scheme, .insufficient_scope, null, needed);
-        }
-        return .{ .allowed = p };
+        return outcome;
     }
 
     fn checkJwt(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, set: *RemoteKeySet, algorithms: []const Algorithm, token: []const u8, binding: access_token.Binding, scheme: Scheme, now: std.Io.Timestamp) CheckError!Outcome {
@@ -224,10 +246,11 @@ pub const Verifier = struct {
                     want = .missing_key;
                     continue;
                 }
-                return v.refuse(arena, .unauthorized, scheme, .invalid_token, @tagName(diagnostics.check), null);
+                return v.refuse(arena, .unauthorized, scheme, .invalid_token, @tagName(diagnostics.check));
             };
             // The strings live in `scratch`, the arena's; none in the keys.
             return .{ .allowed = .{
+                .scheme = scheme,
                 .subject = verified.registered.sub,
                 .client_id = verified.access.client_id,
                 .scope = verified.access.scope,
@@ -249,7 +272,7 @@ pub const Verifier = struct {
                 // says so of the JWT access tokens it issues, with RFC 7009's
                 // code): the token is not shown valid here, the client's to fix.
                 if (e.code == .unsupported_token_type)
-                    return v.refuse(arena, .unauthorized, scheme, .invalid_token, "unsupported_token_type", null);
+                    return v.refuse(arena, .unauthorized, scheme, .invalid_token, "unsupported_token_type");
                 // The server refused this resource server's own credentials,
                 // or failed.
                 return error.Unavailable;
@@ -258,24 +281,29 @@ pub const Verifier = struct {
         };
         const today = time.NumericDate.fromRaw(time.unixSeconds(now));
         const leeway = time.wholeSeconds(v.leeway, .down);
-        if (!i.active) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "inactive", null);
+        if (!i.active) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "inactive");
         access_token.holds(binding, i.jkt, i.x5t_s256, i.bound and i.jkt == null and i.x5t_s256 == null) catch |err| return v.refuse(arena, .unauthorized, scheme, .invalid_token, switch (err) {
             error.BoundToken => "bound",
             error.WrongBinding => "binding",
-        }, null);
-        if (i.exp) |exp| if (today.compare(time.NumericDate.fromRaw(exp).saturatingAdd(leeway)) != .lt) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "expired", null);
-        if (i.nbf) |nbf| if (today.saturatingAdd(leeway).compare(.fromRaw(nbf)) == .lt) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "not_yet_valid", null);
-        if (i.iss) |iss| if (!std.mem.eql(u8, iss, v.issuer)) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "issuer", null);
+        });
+        if (i.exp) |exp| if (today.compare(time.NumericDate.fromRaw(exp).saturatingAdd(leeway)) != .lt) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "expired");
+        if (i.nbf) |nbf| if (today.saturatingAdd(leeway).compare(.fromRaw(nbf)) == .lt) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "not_yet_valid");
+        if (i.iss) |iss| if (!std.mem.eql(u8, iss, v.issuer)) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "issuer");
         // A token must name this resource: one for another would be replayed
         // here (RFC 8707, MCP's audience rule).
-        if (!i.hasAudience(v.resource)) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "audience", null);
-        return .{ .allowed = .{ .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop } };
+        if (!i.hasAudience(v.resource)) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "audience");
+        return .{ .allowed = .{ .scheme = scheme, .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop } };
+    }
+
+    /// `refusal` for a token that is none, or not valid here.
+    fn refuse(v: *const Verifier, arena: std.mem.Allocator, status: std.http.Status, scheme: Scheme, code: ?errors.Code, description: ?[]const u8) std.mem.Allocator.Error!Outcome {
+        return .{ .refused = try v.refusal(arena, status, scheme, code, description, null) };
     }
 
     /// The refusal: its error in the challenge of the scheme the request
     /// used, a bare challenge of the other beside it when the resource takes
     /// DPoP, the nonce when the proof needs one.
-    fn refuse(v: *const Verifier, arena: std.mem.Allocator, status: std.http.Status, scheme: Scheme, code: ?errors.Code, description: ?[]const u8, scope: ?[]const u8) CheckError!Outcome {
+    fn refusal(v: *const Verifier, arena: std.mem.Allocator, status: std.http.Status, scheme: Scheme, code: ?errors.Code, description: ?[]const u8, scope: ?[]const u8) std.mem.Allocator.Error!Refusal {
         const named: challenge.Bearer = .{
             .realm = v.realm,
             .@"error" = code,
@@ -284,7 +312,7 @@ pub const Verifier = struct {
             .resource_metadata = v.resource_metadata,
         };
         const bare: challenge.Bearer = .{ .realm = v.realm, .resource_metadata = v.resource_metadata };
-        const d = v.dpop orelse return .{ .refused = .{ .status = status, .challenge = named } };
+        const d = v.dpop orelse return .{ .status = status, .challenge = named };
         var algs: std.Io.Writer.Allocating = .init(arena);
         for (d.algorithms, 0..) |a, i| {
             if (i != 0) algs.writer.writeByte(' ') catch return error.OutOfMemory;
@@ -295,12 +323,12 @@ pub const Verifier = struct {
         bearer.scheme = .bearer;
         other.scheme = .dpop;
         other.algs = algs.written();
-        return .{ .refused = .{
+        return .{
             .status = status,
             .challenge = bearer,
             .dpop = other,
             .dpop_nonce = if (code == .use_dpop_nonce) d.nonce else null,
-        } };
+        };
     }
 };
 
