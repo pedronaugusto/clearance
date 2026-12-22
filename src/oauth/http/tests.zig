@@ -42,6 +42,8 @@ const Provider = struct {
     jwks_kid: []const u8 = "k1",
     jwks_cache_control: []const u8 = "max-age=600",
     jwks_delay_ms: u32 = 0,
+    /// The key server answers a 503.
+    jwks_down: bool = false,
     jwks_fetches: u32 = 0,
     introspections: u32 = 0,
     token_requests: u32 = 0,
@@ -175,8 +177,13 @@ const Provider = struct {
             const delay = p.jwks_delay_ms;
             const kid = p.jwks_kid;
             const cache = p.jwks_cache_control;
+            const down = p.jwks_down;
             p.mutex.unlock(io);
             if (delay != 0) try io.sleep(.fromMilliseconds(delay), .awake);
+            if (down) {
+                response.status = .service_unavailable;
+                return response.send(io, "");
+            }
             try response.header("Cache-Control", cache);
             return response.send(io, try arena.print("{{\"keys\":[{{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"{s}\",\"x\":\"{s}\"}}]}}", .{ kid, ed25519_x }));
         }
@@ -1190,6 +1197,58 @@ test "a set past its lifetime serves while one task fetches the next" {
     p.mutex.lockUncancelable(io);
     defer p.mutex.unlock(io);
     try expect.equal(@as(u32, 2), p.jwks_fetches);
+}
+
+/// `Io` whose real and boot clocks the test sets ahead, in seconds.
+const Clocks = struct {
+    real: std.atomic.Value(i64) = .init(0),
+    boot: std.atomic.Value(i64) = .init(0),
+
+    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
+        const layer = Stepped.of(userdata);
+        const at = clock.now(layer.base);
+        const ahead: i96 = switch (clock) {
+            .real => layer.state.real.load(.monotonic),
+            .boot => layer.state.boot.load(.monotonic),
+            else => 0,
+        };
+        return .fromNanoseconds(at.nanoseconds + ahead * std.time.ns_per_s);
+    }
+};
+const Stepped = shakedown.Layer(Clocks, .{ .now = Clocks.now });
+
+test "a system clock stepped back neither stops a key set's fetches nor keeps an introspection answer longer" {
+    const gpa = testing.allocator;
+    var p: Provider = undefined;
+    try p.start(testing.io);
+    defer p.stop(testing.io);
+    var stepped: Stepped = .init(testing.io, .{});
+    const io = stepped.io();
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var buffer: [128]u8 = undefined;
+    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .cooldown = .literal("0s") });
+    defer keys.deinit();
+    var introspector = try oauth.Introspector.init(gpa, p.url(&buffer, "/introspect"), p.base, .{ .id = "rs", .credentials = .{ .client_secret_post = "pw" } }, .{});
+    defer introspector.deinit();
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+
+    // The clock runs a year ahead while the key server fails.
+    stepped.state.real.store(365 * std.time.s_per_day, .monotonic);
+    p.jwks_down = true;
+    try expect.failure(error.UnexpectedStatus, leaseOnce(&keys, io, &http));
+    _ = try introspector.introspect(io, &http, arena.allocator(), "bad");
+    // Set right, and the key server answers.
+    stepped.state.real.store(0, .monotonic);
+    p.jwks_down = false;
+    try leaseOnce(&keys, io, &http);
+    _ = try introspector.introspect(io, &http, arena.allocator(), "bad");
+    try expect.equal(@as(u32, 1), p.introspections);
+    // Past the longest an answer is kept, it is asked for again.
+    stepped.state.boot.store(61, .monotonic);
+    _ = try introspector.introspect(io, &http, arena.allocator(), "bad");
+    try expect.equal(@as(u32, 2), p.introspections);
 }
 
 test "a resource server's bearer check: JWT access tokens with the key set, or introspection; 401 and 403 answers" {

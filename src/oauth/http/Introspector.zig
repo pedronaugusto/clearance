@@ -44,8 +44,14 @@ pub const Result = union(enum) {
 const Entry = struct {
     arena: *std.heap.ArenaAllocator,
     value: Introspection,
-    /// Seconds since the epoch.
+    /// Seconds on the clock nobody sets, the time the system sleeps counted.
     until: i64,
+
+    /// Whether the entry answers at `elapsed` on its clock, `today` (seconds
+    /// since the epoch) before the token's own end.
+    fn holds(e: Entry, elapsed: i64, today: i64) bool {
+        return elapsed < e.until and (if (e.value.exp) |exp| today < exp else true);
+    }
 };
 
 gpa: std.mem.Allocator,
@@ -92,12 +98,13 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
     var key: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(token, &key, .{});
     const now = std.Io.Clock.real.now(io);
-    const now_s: i64 = time.unixSeconds(now);
+    const today: i64 = time.unixSeconds(now);
+    const elapsed: i64 = std.Io.Clock.boot.now(io).toSeconds();
     {
         var order: Locks.Context = .{};
         var held = try i.entries.acquireOrdered(io, &order);
         defer held.deinit(io);
-        if (held.value().get(key)) |e| if (now_s < e.until) return .{ .introspected = try clone(arena, e.value) };
+        if (held.value().get(key)) |e| if (e.holds(elapsed, today)) return .{ .introspected = try clone(arena, e.value) };
     }
 
     var request = try introspection.request(i.gpa, io, i.client, token, .{ .issuer = i.issuer, .now = now });
@@ -116,16 +123,17 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
         .introspected => |v| v,
     };
     const out = try clone(arena, value);
-    const bound = now_s + @as(i64, i.options.max_lifetime.raw());
+    const longest: i64 = i.options.max_lifetime.raw();
+    const lifetime = if (value.active and value.exp != null) @min(longest, value.exp.? -| today) else longest;
     entry.value = value;
-    entry.until = if (value.active) @min(bound, value.exp orelse bound) else bound;
-    if (entry.until <= now_s or i.options.max_entries == 0) return .{ .introspected = out };
+    entry.until = elapsed +| lifetime;
+    if (lifetime <= 0 or i.options.max_entries == 0) return .{ .introspected = out };
 
     var order: Locks.Context = .{};
     var held = try i.entries.acquireOrdered(io, &order);
     defer held.deinit(io);
     const entries = held.value();
-    if (entries.count() >= i.options.max_entries) evict(i.gpa, entries, now_s);
+    if (entries.count() >= i.options.max_entries) evict(i.gpa, entries, elapsed);
     const slot = try entries.getOrPut(i.gpa, key);
     if (slot.found_existing) drop(i.gpa, slot.value_ptr);
     slot.value_ptr.* = entry;

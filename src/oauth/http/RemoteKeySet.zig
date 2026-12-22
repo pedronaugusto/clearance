@@ -12,7 +12,6 @@
 //! replaces the set, and the old one is freed when its last lease is
 //! released, never under a verification that holds it.
 const std = @import("std");
-const time = @import("clearance").time;
 const aegis = @import("aegis");
 
 /// The lock order, of one lock: the key set fetched and its refresh.
@@ -68,9 +67,9 @@ pub const Snapshot = struct {
     set: jwk.KeySet,
     /// One for the key set holding it as its current one, one per lease.
     refs: aegis.Atomic(Refs),
-    /// Seconds since the epoch: when it is to be fetched again.
+    /// On `seconds`' clock: when it is to be fetched again.
     fresh_until: i64,
-    /// Seconds since the epoch: when it is used no more, fetched or not.
+    /// On `seconds`' clock: when it is used no more, fetched or not.
     usable_until: i64,
 
     const Refs = aegis.units.Count(Snapshot, u32);
@@ -108,7 +107,7 @@ const State = struct {
     current: ?*Snapshot = null,
     /// A task is fetching.
     fetching: bool = false,
-    /// Seconds since the epoch when the last fetch began.
+    /// On `seconds`' clock: when the last fetch began.
     last_attempt: ?i64 = null,
     /// Why the last fetch failed, null after a success.
     last_error: ?FetchError = null,
@@ -240,8 +239,10 @@ fn fetchSet(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, now: i64) FetchE
     return s;
 }
 
+/// The second of the clock lifetimes and the cooldown are kept on: one
+/// nobody sets, the time the system sleeps counted.
 fn seconds(io: std.Io) i64 {
-    return time.unixSeconds(std.Io.Clock.real.now(io));
+    return std.Io.Clock.boot.now(io).toSeconds();
 }
 
 /// A JWT verified with the keys of a lease the caller releases once done
