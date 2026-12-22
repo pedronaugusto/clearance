@@ -46,11 +46,13 @@ pub const Options = struct {
     /// every token once the set has expired and its key server does not
     /// answer.
     stale_if_error: std.Io.Duration = .fromSeconds(60 * 60),
-    /// With no timeout here nor on the client, a key server that never
-    /// answers holds the task that fetches until its cancel, and with it
-    /// every task that waits for that fetch: one with no set to use, or with
-    /// a key the set lacks.
-    fetch: fetch.Options = .{},
+    /// A fetch is done within ten seconds, or it has failed. An `Io` with no
+    /// task to spare cannot keep a timeout: there every fetch is refused with
+    /// `ConcurrencyUnavailable`, before it runs. On such an `Io` write
+    /// `.fetch = .{}`, and the task that fetches waits for as long as the key
+    /// server takes, with every task that waits for that fetch: one with no
+    /// set to use, or with a key the set lacks.
+    fetch: fetch.Options = .{ .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } } },
 };
 
 pub const FetchError = fetch.Error || jwk.ParseError || error{

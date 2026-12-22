@@ -1695,3 +1695,26 @@ test "a fetch whose timeout the Io cannot keep is refused by name, never read as
     const timeout: Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } };
     try expect.failure(error.ConcurrencyUnavailable, oauth.fetch.get(gpa, io, &http, "http://127.0.0.1:9/keys", .fromRaw(4096), .{ .timeout = timeout }));
 }
+
+test "a key set's fetch is bounded unless told otherwise: refused where no timeout can be kept, and run there without one" {
+    const gpa = testing.allocator;
+    var p: Provider = undefined;
+    try p.start(testing.io);
+    defer p.stop(testing.io);
+    var serial: Serial = .init(testing.io, 0);
+    const io = serial.io();
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var buffer: [128]u8 = undefined;
+    const uri = p.url(&buffer, "/jwks");
+    {
+        var keys = try oauth.RemoteKeySet.init(gpa, uri, .{});
+        defer keys.deinit();
+        try expect.failure(error.ConcurrencyUnavailable, leaseOnce(&keys, io, &http));
+        try expect.equal(@as(u32, 0), p.jwks_fetches);
+    }
+    var keys = try oauth.RemoteKeySet.init(gpa, uri, .{ .fetch = .{} });
+    defer keys.deinit();
+    try leaseOnce(&keys, io, &http);
+    try expect.equal(@as(u32, 1), p.jwks_fetches);
+}

@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.bearer.Dpop.replay` has no default: write the replay set, or `null` for a resource that accepts a proof again within its life. `oauth.bearer.Principal.scheme` has none either.
 - `oauth.refresh` returns `error.WrongClient` for a set that names no client, or another than the one asking. Keep the set a grant returned, whole: a `oauth.TokenSet.Fields` built by hand names its client in `client_id`.
 - `oauth.TokenStore.load` and `loadFn` take `gpa` before `io`.
+- `oauth.RemoteKeySet.Options.fetch` has a timeout of ten seconds. On an `Io` with no task to spare, which can keep no timeout, a fetch is refused with `ConcurrencyUnavailable`: write `.fetch = .{}` there, for a fetch that takes as long as the key server does.
 
 ### Added
 
