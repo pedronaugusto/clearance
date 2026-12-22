@@ -124,7 +124,8 @@ defer lease.release();
 <!-- END GENERATED -->
 
 `oauth.AuthorizationFlow.begin` then writes the URL to open, and `finish`
-reads the redirect and exchanges the code; `oauth.fresh` keeps a store's
+reads the redirect and exchanges the code, with the server, the client and
+the DPoP key the flow began with; `oauth.fresh` keeps a store's
 tokens refreshed. Without a sign-in: `oauth.requestIdJag` exchanges the
 user's token at an enterprise's identity provider for an ID-JAG, and
 `oauth.redeemIdJag` redeems it with the authorization server it names;

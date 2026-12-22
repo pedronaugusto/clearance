@@ -95,7 +95,7 @@ const Provider = struct {
         handler: uplink.server.Handler = .{ .handleFn = call },
         provider: *Provider,
 
-        fn call(h: *const uplink.server.Handler, io: Io, request: *uplink.server.Request, response: *uplink.server.Response) anyerror!void {
+        fn call(h: *uplink.server.Handler, io: Io, request: *uplink.server.Request, response: *uplink.server.Response) anyerror!void {
             const a: *const Answer = @alignCast(@fieldParentPtr("handler", h));
             return a.provider.handle(io, request, response);
         }
@@ -532,8 +532,7 @@ test "the code flow: PKCE, state, iss and the resource carried to the token endp
 
     var url_out: std.Io.Writer.Allocating = .init(gpa);
     defer url_out.deinit();
-    var flow = try oauth.AuthorizationFlow.begin(gpa, io, &server.value, .{
-        .client_id = "app",
+    var flow = try oauth.AuthorizationFlow.begin(gpa, io, &server.value, .{ .id = "app" }, .{
         .redirect_uri = "http://127.0.0.1:9/cb",
         .scope = "mcp",
         .resources = &.{"https://rs.example/mcp"},
@@ -552,18 +551,18 @@ test "the code flow: PKCE, state, iss and the resource carried to the token endp
         try testing.expect(p.resource_seen);
     }
 
-    const response = try flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, location, .{});
+    const response = try flow.finish(gpa, io, &http, location, .{});
     var set = response.tokens;
     defer set.deinit();
     try testing.expectEqualStrings("at1", set.access_token);
     try testing.expectEqualStrings("mcp", set.scope.?);
 
     // A redirect forged for another state is refused before any request.
-    try expect.failure(error.StateMismatch, flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, "http://127.0.0.1:9/cb?code=c0de&state=other", .{}));
+    try expect.failure(error.StateMismatch, flow.finish(gpa, io, &http, "http://127.0.0.1:9/cb?code=c0de&state=other", .{}));
     // One from another server is refused by `iss` (RFC 9207).
     var forged: [256]u8 = undefined;
     const mixed = try std.mem.print(&forged, "http://127.0.0.1:9/cb?code=c0de&state={s}&iss=https%3A%2F%2Fevil.example", .{flow.state});
-    try expect.failure(error.IssuerMismatch, flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, mixed, .{}));
+    try expect.failure(error.IssuerMismatch, flow.finish(gpa, io, &http, mixed, .{}));
 
     var refreshed = try oauth.refresh(gpa, io, &http, &server.value, .{ .id = "app" }, &set, .{ .resources = &.{"https://rs.example/mcp"} });
     defer refreshed.tokens.deinit();
@@ -586,7 +585,7 @@ test "a pushed authorization request: the parameters pushed, the browser sent wi
 
     var url_out: std.Io.Writer.Allocating = .init(gpa);
     defer url_out.deinit();
-    const begin: oauth.AuthorizationFlow.Begin = .{ .client_id = "app", .redirect_uri = "http://127.0.0.1:9/cb", .scope = "mcp", .resources = &.{"https://rs.example/mcp"} };
+    const begin: oauth.AuthorizationFlow.Begin = .{ .redirect_uri = "http://127.0.0.1:9/cb", .scope = "mcp", .resources = &.{"https://rs.example/mcp"} };
     var pushed = try oauth.AuthorizationFlow.push(gpa, io, &http, &server.value, .{ .id = "app" }, begin, &url_out.writer, .{});
     var flow = &pushed.flow;
     defer flow.deinit();
@@ -601,7 +600,7 @@ test "a pushed authorization request: the parameters pushed, the browser sent wi
     const location = try gpa.dupe(u8, answer.headers.get("location").?);
     defer gpa.free(location);
     answer.deinit(io);
-    const response = try flow.finish(gpa, io, &http, &server.value, .{ .id = "app" }, location, .{});
+    const response = try flow.finish(gpa, io, &http, location, .{});
     var set = response.tokens;
     defer set.deinit();
     try testing.expectEqualStrings("at1", set.access_token);
@@ -609,11 +608,11 @@ test "a pushed authorization request: the parameters pushed, the browser sent wi
     // A refused push is the server's answer; a server that requires pushes
     // is never sent a plain request.
     url_out.clearRetainingCapacity();
-    const refused = try oauth.AuthorizationFlow.push(gpa, io, &http, &server.value, .{ .id = "app" }, .{ .client_id = "app", .redirect_uri = "https://elsewhere.example/cb" }, &url_out.writer, .{});
+    const refused = try oauth.AuthorizationFlow.push(gpa, io, &http, &server.value, .{ .id = "app" }, .{ .redirect_uri = "https://elsewhere.example/cb" }, &url_out.writer, .{});
     try expect.equal(oauth.errors.Code.invalid_request, refused.refused.code);
     var strict = server.value;
     strict.require_pushed_authorization_requests = true;
-    try expect.failure(error.PushRequired, oauth.AuthorizationFlow.begin(gpa, io, &strict, begin, &url_out.writer));
+    try expect.failure(error.PushRequired, oauth.AuthorizationFlow.begin(gpa, io, &strict, .{ .id = "app" }, begin, &url_out.writer));
 }
 
 test "client credentials with Basic, refused with the server's error when the secret is wrong" {
@@ -653,11 +652,11 @@ test "device authorization: the codes shown, polled through pending and slow_dow
     var buffer: [128]u8 = undefined;
     try testing.expectEqualStrings(p.url(&buffer, "/activate"), flow.authorization.verification_uri);
     try expect.equal(@as(u32, 1), flow.authorization.interval);
-    try expect.equal(oauth.DeviceFlow.Poll.pending, try flow.poll(gpa, io, &http, &server.value, client, .{}));
-    try expect.equal(oauth.DeviceFlow.Poll.slow_down, try flow.poll(gpa, io, &http, &server.value, client, .{}));
+    try expect.equal(oauth.DeviceFlow.Poll.pending, try flow.poll(gpa, io, &http, .{}));
+    try expect.equal(oauth.DeviceFlow.Poll.slow_down, try flow.poll(gpa, io, &http, .{}));
     // Five seconds more, as RFC 8628 §3.5 asks.
     try expect.equal(@as(u32, 6), flow.authorization.interval);
-    var polled = try flow.poll(gpa, io, &http, &server.value, client, .{});
+    var polled = try flow.poll(gpa, io, &http, .{});
     defer polled.tokens.deinit();
     try testing.expectEqualStrings("dev-at", polled.tokens.access_token);
     try testing.expectEqualStrings("mcp", polled.tokens.scope.?);
@@ -668,7 +667,7 @@ test "device authorization: the codes shown, polled through pending and slow_dow
     var again = try oauth.DeviceFlow.begin(gpa, io, &http, &server.value, client, .{}, .{});
     defer again.flow.deinit();
     const started = Io.Clock.awake.now(io);
-    var waited = try again.flow.wait(gpa, io, &http, &server.value, client, .{});
+    var waited = try again.flow.wait(gpa, io, &http, .{});
     defer waited.tokens.deinit();
     try testing.expectEqualStrings("dev-at2", waited.tokens.access_token);
     try testing.expect(started.durationTo(Io.Clock.awake.now(io)).toMilliseconds() >= 2000);
@@ -712,7 +711,7 @@ test "device authorization: the interval passes on the awake clock when a timed 
     defer begun.flow.deinit();
     const early = EarlyWake.io();
     const started = Io.Clock.awake.now(testing.io);
-    var waited = try begun.flow.wait(gpa, early, &http, &server.value, client, .{});
+    var waited = try begun.flow.wait(gpa, early, &http, .{});
     defer waited.tokens.deinit();
     try testing.expectEqualStrings("dev-at", waited.tokens.access_token);
     // Two polls, each after a full second.
@@ -734,14 +733,14 @@ test "device authorization: a refusal ends the wait, and codes about to expire a
     p.device_answers = &.{"{\"error\":\"access_denied\"}"};
     var denied = try oauth.DeviceFlow.begin(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{}, .{});
     defer denied.flow.deinit();
-    const answer = try denied.flow.wait(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{});
+    const answer = try denied.flow.wait(gpa, io, &http, .{});
     try expect.equal(oauth.errors.Code.access_denied, answer.refused.code);
 
     p.device_polls = 0;
     p.device_expires_in = 1;
     var short = try oauth.DeviceFlow.begin(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{}, .{});
     defer short.flow.deinit();
-    try expect.failure(error.Expired, short.flow.wait(gpa, io, &http, &server.value, .{ .id = "tv-app" }, .{}));
+    try expect.failure(error.Expired, short.flow.wait(gpa, io, &http, .{}));
     try expect.equal(@as(u32, 0), p.device_polls);
 
     const refused = try oauth.DeviceFlow.begin(gpa, io, &http, &server.value, .{ .id = "someone" }, .{}, .{});
@@ -1528,7 +1527,7 @@ test "an ID token from the code flow: the flow's nonce and the access token's ha
     var w: std.Io.Writer.Allocating = .init(testing.allocator);
     defer w.deinit();
     const server: oauth.metadata.AuthorizationServer = .{ .issuer = "https://op.example", .authorization_endpoint = "https://op.example/authorize" };
-    var flow = try oauth.AuthorizationFlow.begin(testing.allocator, io, &server, .{ .client_id = "app", .redirect_uri = "http://127.0.0.1/cb", .nonce = true }, &w.writer);
+    var flow = try oauth.AuthorizationFlow.begin(testing.allocator, io, &server, .{ .id = "app" }, .{ .redirect_uri = "http://127.0.0.1/cb", .nonce = true }, &w.writer);
     defer flow.deinit();
     try testing.expect(std.mem.find(u8, w.written(), "&nonce=") != null);
 
@@ -1548,12 +1547,12 @@ test "an ID token from the code flow: the flow's nonce and the access token's ha
     var keys = try clearance.jwk.KeySet.parse(testing.allocator, "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"k1\",\"x\":\"" ++ ed25519_x ++ "\"}", .{});
     defer keys.deinit();
     var scratch: [2048]u8 = undefined;
-    const verified = try flow.verifyIdToken(void, &set, &server, "app", keys.keys, &.{.eddsa}, Io.Clock.real.now(io), &scratch);
+    const verified = try flow.verifyIdToken(void, &set, keys.keys, &.{.eddsa}, Io.Clock.real.now(io), &scratch);
     try testing.expectEqualStrings("u1", verified.registered.sub.?);
     // Another access token beside it fails its hash.
     var other = try oauth.TokenSet.init(testing.allocator, .{ .access_token = "other", .id_token = id.written() });
     defer other.deinit();
-    try expect.failure(error.WrongAccessTokenHash, flow.verifyIdToken(void, &other, &server, "app", keys.keys, &.{.eddsa}, Io.Clock.real.now(io), &scratch));
+    try expect.failure(error.WrongAccessTokenHash, flow.verifyIdToken(void, &other, keys.keys, &.{.eddsa}, Io.Clock.real.now(io), &scratch));
 }
 
 test "enterprise-managed authorization: the user's ID token exchanged for an ID-JAG, redeemed for an access token" {

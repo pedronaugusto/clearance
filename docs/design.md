@@ -117,6 +117,11 @@ thumbprints, PKCE and `at_hash`. A gap goes into cloak, never into clearance.
 **PKCE, state, nonce.** S256 only; `plain` is never sent. The verifier is 32 random bytes from
 `io.random` (43 base64url characters); `state` and `nonce` the same.
 
+**Parties.** A flow of two steps is begun with its server, its client and its DPoP session, and
+keeps them: `finish`, `verifyIdToken`, `poll` and `wait` take none, so a code is redeemed with
+the server that gave it, by the client that asked, with a proof of the key it is bound to. What
+is one request (`refresh`, `clientCredentials`, `revoke`) takes its parties itself.
+
 **HTTP.** The flows take an `*uplink.Client` and `io` per call and store neither. Responses are
 bounded (metadata and key sets 1 MiB, token and other responses 64 KiB). No redirect is
 followed, for any request: a discovery document's issuer must match where it was fetched (RFC
@@ -182,7 +187,8 @@ the server's answer.
 
 **Device authorization.** `DeviceFlow.begin`, `poll` (one token request) and `wait` (the loop
 over `poll`, sleeping the interval, 5 s more on `slow_down`, until tokens, a refusal or
-expiry): one path, so a caller with its own scheduler polls. Both verification URIs must be
+expiry): one path, so a caller with its own scheduler polls. Every poll carries a proof of the
+DPoP session `begin` was given. Both verification URIs must be
 HTTPS or loopback, and `user_code` printable and at most 64 bytes, since a person is shown them
 and a hostile server's `javascript:` URI is a phishing link; no rival checks either. An
 interval is never below 1 s nor taken past the expiry.

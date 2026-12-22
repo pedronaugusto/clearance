@@ -2,4 +2,5 @@
 test {
     _ = @import("property_test.zig");
     _ = @import("http/tests.zig");
+    _ = @import("http/flow_test.zig");
 }

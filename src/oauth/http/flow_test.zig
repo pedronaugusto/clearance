@@ -1,0 +1,209 @@
+//! What a flow keeps from its first call to its last, over loopback: a
+//! server that writes down who asked, with which key, and for what.
+const std = @import("std");
+const uplink = @import("uplink");
+const clearance = @import("clearance");
+const oauth = @import("../../oauth.zig");
+
+const testing = std.testing;
+const expect = @import("shakedown").expect;
+const Io = std.Io;
+const form = uplink.wire.form;
+
+const private_jwk = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\",\"d\":\"jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI\"}";
+
+/// One request as the server saw it.
+const Seen = struct {
+    path: oauth.errors.Text(32) = .{},
+    body: oauth.errors.Text(2048) = .{},
+    /// The key the request's DPoP proof was made with; null without one.
+    thumbprint: ?[32]u8 = null,
+
+    /// Holds the request to its path, its client and its key.
+    fn from(s: *const Seen, path: []const u8, client_id: []const u8, thumbprint: ?[32]u8) !void {
+        try testing.expectEqualStrings(path, s.path.slice());
+        try s.says("client_id", client_id);
+        try expect.equal(thumbprint == null, s.thumbprint == null);
+        if (thumbprint) |t| try expect.equalSlices(u8, &t, &s.thumbprint.?);
+    }
+
+    /// Holds the form's first `name` to `value`.
+    fn says(s: *const Seen, name: []const u8, value: []const u8) !void {
+        var it: form.Iterator = .init(s.body.slice());
+        while (it.next()) |pair| {
+            if (!std.mem.eql(u8, pair.name, name)) continue;
+            var buffer: [256]u8 = undefined;
+            const text = buffer[0..pair.value.len];
+            @memcpy(text, pair.value);
+            return testing.expectEqualStrings(value, form.decode(text));
+        }
+        return error.FieldMissing;
+    }
+};
+
+/// An authorization server on 127.0.0.1 whose every grant is good: tokens
+/// bound to the key of the request's proof, bearer ones without a proof.
+const Recorder = struct {
+    handler: uplink.server.Handler = .{ .handleFn = call },
+    http: uplink.Server,
+    listener: Io.net.Server,
+    serving: Io.Future(uplink.Server.ServeError!void),
+    base_buffer: [64]u8 = undefined,
+    base: []const u8 = "",
+    endpoints: [4][64]u8 = undefined,
+    /// The metadata of the server: its endpoints here.
+    metadata: oauth.metadata.AuthorizationServer = .{ .issuer = "" },
+
+    mutex: Io.Mutex = .init,
+    // Guarded by `mutex`.
+    last: Seen = .{},
+
+    fn start(r: *Recorder, io: Io) !void {
+        r.* = .{ .http = undefined, .listener = undefined, .serving = undefined };
+        r.listener = try (try Io.net.IpAddress.parse("127.0.0.1", 0)).listen(io, .{ .reuse_address = true });
+        r.base = try std.mem.print(&r.base_buffer, "http://127.0.0.1:{d}", .{r.listener.socket.address.getPort()});
+        r.metadata = .{
+            .issuer = r.base,
+            .authorization_endpoint = try std.mem.print(&r.endpoints[0], "{s}/authorize", .{r.base}),
+            .token_endpoint = try std.mem.print(&r.endpoints[1], "{s}/token", .{r.base}),
+            .device_authorization_endpoint = try std.mem.print(&r.endpoints[2], "{s}/device", .{r.base}),
+            .pushed_authorization_request_endpoint = try std.mem.print(&r.endpoints[3], "{s}/par", .{r.base}),
+        };
+        r.http = .init(testing.allocator, &r.handler, .{});
+        r.serving = io.concurrent(uplink.Server.serve, .{ &r.http, io, &r.listener }) catch return error.SkipZigTest;
+    }
+
+    fn stop(r: *Recorder, io: Io) void {
+        r.http.shutdown(io);
+        // serve ends with the shutdown; its result is not what the test checks
+        r.serving.await(io) catch {};
+        r.http.deinit(io);
+        r.listener.deinit(io);
+    }
+
+    /// The last request, as it was seen.
+    fn seen(r: *Recorder, io: Io) Seen {
+        r.mutex.lockUncancelable(io);
+        defer r.mutex.unlock(io);
+        return r.last;
+    }
+
+    fn call(h: *uplink.server.Handler, io: Io, request: *uplink.server.Request, response: *uplink.server.Response) anyerror!void {
+        const r: *Recorder = @alignCast(@fieldParentPtr("handler", h));
+        var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var one: Seen = .{ .path = .init(request.path), .body = .init(try request.collect(arena, io, .limited(2048))) };
+        if (request.headers.get("dpop")) |proof| {
+            const verified = try arena.create(clearance.dpop.Verified);
+            const htu = try std.mem.concat(arena, u8, &.{ r.base, request.path });
+            try clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = htu }, Io.Clock.real.now(io), try arena.alloc(u8, clearance.jws.scratchLength(proof.len)), verified);
+            one.thumbprint = verified.thumbprint;
+        }
+        {
+            r.mutex.lockUncancelable(io);
+            defer r.mutex.unlock(io);
+            r.last = one;
+        }
+        try response.header("Content-Type", "application/json");
+        if (std.mem.eql(u8, request.path, "/par")) {
+            response.status = .created;
+            return response.send(io, "{\"request_uri\":\"urn:ietf:params:oauth:request_uri:p1\",\"expires_in\":60}");
+        }
+        if (std.mem.eql(u8, request.path, "/device"))
+            return response.send(io, "{\"device_code\":\"dc-1\",\"user_code\":\"WDJB-MJHT\",\"verification_uri\":\"https://as.example/activate\",\"expires_in\":600,\"interval\":1}");
+        return response.send(io, if (one.thumbprint != null) "{\"access_token\":\"at\",\"token_type\":\"DPoP\",\"expires_in\":600}" else "{\"access_token\":\"at\",\"token_type\":\"Bearer\",\"expires_in\":600}");
+    }
+};
+
+test "a flow finishes with the parties it began with" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var r: Recorder = undefined;
+    try r.start(io);
+    defer r.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var private = try clearance.jwk.PrivateKey.parse(gpa, private_jwk, .{});
+    defer private.deinit();
+    var session: oauth.dpop.Session = .init(try .fromJwk(&private, null));
+    const key = session.thumbprint();
+    var url: std.Io.Writer.Allocating = .init(gpa);
+    defer url.deinit();
+    var buffer: [128]u8 = undefined;
+
+    // The code: asked for by a client with a key, redeemed by the same.
+    {
+        var flow = try oauth.AuthorizationFlow.begin(gpa, io, &r.metadata, .{ .id = "app" }, .{ .redirect_uri = "http://127.0.0.1:9/cb", .dpop = &session }, &url.writer);
+        defer flow.deinit();
+        try testing.expect(std.mem.find(u8, url.written(), "client_id=app") != null);
+        try testing.expect(std.mem.find(u8, url.written(), "dpop_jkt=") != null);
+        const redirect = try std.mem.print(&buffer, "code=c0de&state={s}", .{flow.state});
+        var response = try flow.finish(gpa, io, &http, redirect, .{});
+        defer response.tokens.deinit();
+        try expect.equal(oauth.token.TokenType.dpop, response.tokens.token_type);
+        try r.seen(io).from("/token", "app", key);
+        try r.seen(io).says("code", "c0de");
+    }
+    // Pushed first: the push and the redemption are one client's, by one key.
+    {
+        var pushed = try oauth.AuthorizationFlow.push(gpa, io, &http, &r.metadata, .{ .id = "pushing-app" }, .{ .redirect_uri = "http://127.0.0.1:9/cb", .dpop = &session }, &url.writer, .{});
+        defer pushed.flow.deinit();
+        try r.seen(io).from("/par", "pushing-app", key);
+        const redirect = try std.mem.print(&buffer, "code=c0de&state={s}", .{pushed.flow.state});
+        var response = try pushed.flow.finish(gpa, io, &http, redirect, .{});
+        defer response.tokens.deinit();
+        try r.seen(io).from("/token", "pushing-app", key);
+    }
+    // A device's code: polled for by the client that asked, with its key.
+    {
+        var begun = try oauth.DeviceFlow.begin(gpa, io, &http, &r.metadata, .{ .id = "tv-app" }, .{}, .{ .dpop = &session });
+        defer begun.flow.deinit();
+        try r.seen(io).from("/device", "tv-app", null);
+        var polled = try begun.flow.poll(gpa, io, &http, .{});
+        defer polled.tokens.deinit();
+        try expect.equal(oauth.token.TokenType.dpop, polled.tokens.token_type);
+        try r.seen(io).from("/token", "tv-app", key);
+    }
+    // A flow begun without a key proves none.
+    {
+        var flow = try oauth.AuthorizationFlow.begin(gpa, io, &r.metadata, .{ .id = "app" }, .{ .redirect_uri = "http://127.0.0.1:9/cb" }, &url.writer);
+        defer flow.deinit();
+        const redirect = try std.mem.print(&buffer, "code=c0de&state={s}", .{flow.state});
+        var response = try flow.finish(gpa, io, &http, redirect, .{});
+        defer response.tokens.deinit();
+        try expect.equal(oauth.token.TokenType.bearer, response.tokens.token_type);
+        try r.seen(io).from("/token", "app", null);
+    }
+}
+
+test "an exchange's further parameters are sent with it, beside the request's own" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var r: Recorder = undefined;
+    try r.start(io);
+    defer r.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var url: std.Io.Writer.Allocating = .init(gpa);
+    defer url.deinit();
+    const asked: []const form.Pair = &.{.{ .name = "prompt", .value = "login" }};
+    const added: oauth.ExchangeOptions = .{ .extra = &.{.{ .name = "tenant", .value = "t 1" }} };
+
+    var pushed = try oauth.AuthorizationFlow.push(gpa, io, &http, &r.metadata, .{ .id = "app" }, .{ .redirect_uri = "http://127.0.0.1:9/cb", .extra = asked }, &url.writer, added);
+    defer pushed.flow.deinit();
+    try r.seen(io).says("prompt", "login");
+    try r.seen(io).says("tenant", "t 1");
+
+    var buffer: [128]u8 = undefined;
+    const redirect = try std.mem.print(&buffer, "code=c0de&state={s}", .{pushed.flow.state});
+    var response = try pushed.flow.finish(gpa, io, &http, redirect, added);
+    defer response.tokens.deinit();
+    try r.seen(io).from("/token", "app", null);
+    try r.seen(io).says("tenant", "t 1");
+
+    var begun = try oauth.DeviceFlow.begin(gpa, io, &http, &r.metadata, .{ .id = "tv-app" }, .{ .extra = asked }, .{ .exchange = added });
+    defer begun.flow.deinit();
+    try r.seen(io).says("prompt", "login");
+    try r.seen(io).says("tenant", "t 1");
+}

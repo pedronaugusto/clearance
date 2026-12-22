@@ -9,10 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - `jwt.Duration`, `id_token.Duration`, `oauth.RemoteKeySet.Duration` and `oauth.Introspector.Duration` are gone: every span is a `std.Io.Duration`. That is every `leeway` and `max_age`, the `lifetime` of `oauth.client_auth.PrivateKeyJwt` and `oauth.request_object.Options`, the five spans of `oauth.RemoteKeySet.Options`, `oauth.Introspector.Options.max_lifetime`, `oauth.FreshOptions.margin`, and what `dpop.record` and `oauth.TokenSet.expiresWithin` take. Write `.fromSeconds(30)` for `.literal("30s")`. A span is counted in whole seconds: a part of one is dropped, and counts as a whole one in a margin and in `cooldown`. A negative span is zero, and the longest one overflows nothing.
+- `oauth.AuthorizationFlow` and `oauth.DeviceFlow` keep the server, the client and the DPoP session they began with, borrowed until their last call. `AuthorizationFlow.begin` takes the client after the server, and `Begin.client_id` is gone; `Begin.dpop` is a `?*oauth.dpop.Session`, and `finish` proves the token request with it. `AuthorizationFlow.finish`, `verifyIdToken`, `verifyNestedIdToken`, `DeviceFlow.poll` and `DeviceFlow.wait` take no server and no client.
+- `oauth.AuthorizationFlow.push`, `finish`, `oauth.DeviceFlow.poll` and `wait` take `oauth.ExchangeOptions`, which has no `resources` and no `dpop`: the flow's own are sent. `oauth.DeviceFlow.begin` takes `BeginOptions`: the session, and the `ExchangeOptions` of its one request, whose `extra` it sends.
 
 ### Added
 
 - `clearance.time.Span` and `clearance.time.wholeSeconds`: a `std.Io.Duration` in the whole seconds a token's dates are counted in.
+- `oauth.ExchangeOptions`, and the names `oauth.AuthorizationFlow.VerifyIdTokenError` and `VerifyNestedIdTokenError`.
 
 ## [0.6.1] - 2026-12-22
 

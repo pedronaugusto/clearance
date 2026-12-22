@@ -43,6 +43,20 @@ pub const TokenOptions = struct {
     dpop: ?*dpop.Session = null,
 };
 
+/// What a flow's exchange needs beyond the parties the flow keeps.
+pub const ExchangeOptions = struct {
+    /// Any further parameters, written last.
+    extra: []const form.Pair = &.{},
+    max_bytes: fetch.Bytes = .literal("64KiB"),
+    fetch: fetch.Options = .{},
+
+    /// The exchange as one of a flow with this DPoP session, for these
+    /// resources.
+    fn of(options: ExchangeOptions, session: ?*dpop.Session, resources: []const []const u8) TokenOptions {
+        return .{ .resources = resources, .extra = options.extra, .max_bytes = options.max_bytes, .fetch = options.fetch, .dpop = session };
+    }
+};
+
 pub const TokenError = fetch.Error || client_auth.Error || token.ReadError || error{
     /// The metadata names no token endpoint.
     NoTokenEndpoint,
@@ -202,20 +216,26 @@ pub fn clientCredentials(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Clien
 }
 
 /// The authorization code flow with PKCE (OAuth 2.1 §4.1), one sign-in:
-/// `begin` writes the URL to open and keeps the request's secrets; `finish`
-/// reads the redirect it led to and spends the code.
+/// `begin` writes the URL to open and keeps the request's secrets and its
+/// parties; `finish` reads the redirect it led to and spends the code, with
+/// the server, the client and the DPoP key that asked for it.
 pub const AuthorizationFlow = struct {
+    /// Borrowed until the flow's last call, as `client`'s strings are.
+    server: *const Server,
+    client: Client,
+    /// The session whose key the code is bound to, borrowed: the same one
+    /// proves the token request.
+    dpop: ?*dpop.Session,
     pkce: pkce.Pkce,
     state: [pkce.length]u8,
     /// OpenID Connect's, when an ID token was asked for.
     nonce: ?[pkce.length]u8,
-    /// Borrowed from `Begin`: they must live until `finish`.
+    /// Borrowed from `Begin`, with `scope` and `resources`.
     redirect_uri: []const u8,
     scope: ?[]const u8,
     resources: []const []const u8,
 
     pub const Begin = struct {
-        client_id: []const u8,
         /// Exactly as registered; a loopback one for a native app (RFC 8252).
         redirect_uri: []const u8,
         /// Space-separated; none asked when null.
@@ -228,10 +248,11 @@ pub const AuthorizationFlow = struct {
         /// OAuth 2.1 lets a server leave the list out, and PKCE is sent
         /// either way).
         require_pkce_listed: bool = false,
-        /// The DPoP session the code will be redeemed with: the request
-        /// carries its thumbprint (`dpop_jkt`, RFC 9449 §10), binding the
-        /// code to its key. `finish` then needs the session in its options.
-        dpop: ?*const dpop.Session = null,
+        /// The client's DPoP session: the request carries its thumbprint
+        /// (`dpop_jkt`, RFC 9449 §10), binding the code to its key, and
+        /// `finish` redeems the code with a proof of it. Null asks for bearer
+        /// tokens.
+        dpop: ?*dpop.Session = null,
         extra: []const form.Pair = &.{},
         /// Send the parameters as a signed request object (RFC 9101), and
         /// encrypted when its options say: by value from `begin`, pushed
@@ -254,12 +275,14 @@ pub const AuthorizationFlow = struct {
 
     /// Draws the state, the verifier and the nonce from `io`, and writes the
     /// URL to open into `w`: the parameters, or the request object signed
-    /// with `gpa` when the request carries one.
-    pub fn begin(gpa: std.mem.Allocator, io: std.Io, server: *const Server, request: Begin, w: *std.Io.Writer) BeginError!AuthorizationFlow {
+    /// with `gpa` when the request carries one. `server`, `client`'s strings,
+    /// and `request`'s `redirect_uri`, `scope`, `resources` and `dpop` are
+    /// borrowed until the flow's last call.
+    pub fn begin(gpa: std.mem.Allocator, io: std.Io, server: *const Server, client: Client, request: Begin, w: *std.Io.Writer) BeginError!AuthorizationFlow {
         const endpoint = server.authorization_endpoint orelse return error.NoAuthorizationEndpoint;
         if (server.require_pushed_authorization_requests) return error.PushRequired;
         if (server.require_signed_request_object and request.request_object == null) return error.SignedRequestRequired;
-        var flow = try start(io, server, request);
+        var flow = try start(io, server, client, request);
         errdefer flow.deinit();
         var jkt: [43]u8 = undefined;
         const ask = flow.parameters(request, &jkt);
@@ -289,20 +312,23 @@ pub const AuthorizationFlow = struct {
     };
 
     /// Pushes the request to `server` (RFC 9126), authenticated as `client`
-    /// (with a DPoP proof when `options.dpop` is set, which then binds the
-    /// code as well), and writes the URL to open into `w`: the client and
-    /// the `request_uri` the server answered with. `finish` reads the
-    /// redirect as for `begin`.
-    pub fn push(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, request: Begin, w: *std.Io.Writer, options: TokenOptions) PushError!Pushed {
+    /// (with a DPoP proof when the request has a session), and writes the
+    /// URL to open into `w`: the client and the `request_uri` the server
+    /// answered with. `options.extra` follows `request.extra` among the
+    /// parameters pushed. What it borrows, and `finish`, are as for `begin`.
+    pub fn push(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, request: Begin, w: *std.Io.Writer, options: ExchangeOptions) PushError!Pushed {
         const endpoint = server.authorization_endpoint orelse return error.NoAuthorizationEndpoint;
         const push_endpoint = server.endpoint(.pushed_authorization_request, client.mutualTls()) orelse return error.NoPushEndpoint;
         if (server.require_signed_request_object and request.request_object == null) return error.SignedRequestRequired;
-        var flow = start(io, server, request) catch |err| return switch (err) {
+        var flow = start(io, server, client, request) catch |err| return switch (err) {
             error.PkceNotSupported => error.PkceNotSupported,
         };
         errdefer flow.deinit();
         var jkt: [43]u8 = undefined;
-        const ask = flow.parameters(request, &jkt);
+        var ask = flow.parameters(request, &jkt);
+        const extra = try std.mem.concat(gpa, form.Pair, &.{ request.extra, options.extra });
+        defer gpa.free(extra);
+        ask.extra = extra;
         const Builder = struct {
             client: Client,
             ask: authorize.Request,
@@ -324,7 +350,7 @@ pub const AuthorizationFlow = struct {
                 return par.requestObject(g, i, b.client, object.written(), .{ .issuer = b.issuer, .now = now });
             }
         };
-        var sent = try postProved(gpa, io, http, push_endpoint, options, Builder{ .client = client, .ask = ask, .issuer = server.issuer, .signing = request.request_object });
+        var sent = try postProved(gpa, io, http, push_endpoint, options.of(flow.dpop, &.{}), Builder{ .client = client, .ask = ask, .issuer = server.issuer, .signing = request.request_object });
         defer sent.answer.deinit();
         switch (try par.readResponse(sent.answer.status, sent.answer.body.expose(), .{ .now = sent.at, .max_bytes = options.max_bytes })) {
             .refused => |e| {
@@ -337,9 +363,12 @@ pub const AuthorizationFlow = struct {
     }
 
     /// The flow's secrets drawn, before any request is written.
-    fn start(io: std.Io, server: *const Server, request: Begin) error{PkceNotSupported}!AuthorizationFlow {
+    fn start(io: std.Io, server: *const Server, client: Client, request: Begin) error{PkceNotSupported}!AuthorizationFlow {
         if (request.require_pkce_listed and !server.supportsPkce()) return error.PkceNotSupported;
         var flow: AuthorizationFlow = .{
+            .server = server,
+            .client = client,
+            .dpop = request.dpop,
             .pkce = .generate(io),
             .state = undefined,
             .nonce = null,
@@ -359,40 +388,44 @@ pub const AuthorizationFlow = struct {
     /// The authorization request's parameters: borrowed from `flow`,
     /// `request` and `jkt`, which holds the DPoP thumbprint when there is one.
     fn parameters(flow: *const AuthorizationFlow, request: Begin, jkt: *[43]u8) authorize.Request {
-        if (request.dpop) |session| {
+        if (flow.dpop) |session| {
             _ = clearance.base64url.encodeInto(jkt, &session.thumbprint());
         }
         return .{
-            .client_id = request.client_id,
+            .client_id = flow.client.id,
             .redirect_uri = request.redirect_uri,
             .state = &flow.state,
             .code_challenge = &flow.pkce.challenge,
             .scope = request.scope,
             .resources = request.resources,
             .nonce = if (flow.nonce) |*n| n else null,
-            .dpop_jkt = if (request.dpop != null) jkt else null,
+            .dpop_jkt = if (flow.dpop != null) jkt else null,
             .extra = request.extra,
         };
     }
 
+    pub const VerifyIdTokenError = clearance.id_token.VerifyError || error{
+        /// The set holds no ID token.
+        NoIdToken,
+    };
+    pub const VerifyNestedIdTokenError = clearance.id_token.NestedVerifyError || VerifyIdTokenError;
+
     /// Verifies the ID token `set` brought (`error.NoIdToken` when none):
-    /// for the client `client_id` from `server`, with this flow's `nonce` and
-    /// the set's access token for `at_hash`, signed by one of `keys` with one
-    /// of `algorithms`. Strings borrow from `scratch` and the keys. A client
+    /// for this flow's client from its server, with its `nonce` and the set's
+    /// access token for `at_hash`, signed by one of `keys` with one of
+    /// `algorithms`. Strings borrow from `scratch` and the keys. A client
     /// that registered encrypted ID tokens verifies with `verifyNestedIdToken`.
     pub fn verifyIdToken(
         flow: *const AuthorizationFlow,
         comptime Extra: type,
         set: *const TokenSet,
-        server: *const Server,
-        client_id: []const u8,
         keys: []const clearance.Key,
         algorithms: []const clearance.Algorithm,
         now: std.Io.Timestamp,
         scratch: []u8,
-    ) (clearance.id_token.VerifyError || error{NoIdToken})!clearance.id_token.Verified(Extra) {
+    ) VerifyIdTokenError!clearance.id_token.Verified(Extra) {
         const token_text = set.id_token orelse return error.NoIdToken;
-        return clearance.id_token.verify(Extra, token_text, keys, flow.expected(set, server, client_id, algorithms), now, scratch);
+        return clearance.id_token.verify(Extra, token_text, keys, flow.expected(set, algorithms), now, scratch);
     }
 
     /// `verifyIdToken` for a client that registered encrypted ID tokens
@@ -403,24 +436,22 @@ pub const AuthorizationFlow = struct {
         comptime Extra: type,
         io: std.Io,
         set: *const TokenSet,
-        server: *const Server,
-        client_id: []const u8,
         decryption: clearance.jwt.Decryption,
         keys: []const clearance.Key,
         algorithms: []const clearance.Algorithm,
         now: std.Io.Timestamp,
         scratch: []u8,
-    ) (clearance.id_token.NestedVerifyError || error{NoIdToken})!clearance.id_token.Verified(Extra) {
+    ) VerifyNestedIdTokenError!clearance.id_token.Verified(Extra) {
         const token_text = set.id_token orelse return error.NoIdToken;
-        return clearance.id_token.verifyNested(Extra, io, token_text, decryption, keys, flow.expected(set, server, client_id, algorithms), now, scratch);
+        return clearance.id_token.verifyNested(Extra, io, token_text, decryption, keys, flow.expected(set, algorithms), now, scratch);
     }
 
     /// What this flow's ID token is held to.
-    fn expected(flow: *const AuthorizationFlow, set: *const TokenSet, server: *const Server, client_id: []const u8, algorithms: []const clearance.Algorithm) clearance.id_token.Expected {
+    fn expected(flow: *const AuthorizationFlow, set: *const TokenSet, algorithms: []const clearance.Algorithm) clearance.id_token.Expected {
         return .{
             .algorithms = algorithms,
-            .issuer = server.issuer,
-            .client_id = client_id,
+            .issuer = flow.server.issuer,
+            .client_id = flow.client.id,
             .nonce = if (flow.nonce) |*n| n else null,
             .access_token = set.access_token,
         };
@@ -434,10 +465,11 @@ pub const AuthorizationFlow = struct {
     pub const FinishError = TokenError || authorize.CallbackError;
 
     /// Reads `redirect` (the URL the browser was sent back to, or its
-    /// query): `state` checked, then `iss` against `server` (RFC 9207,
-    /// required when the metadata advertises it), then the code exchanged
-    /// with the verifier. A refusal at either step is `.refused`.
-    pub fn finish(flow: *const AuthorizationFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, redirect: []const u8, options: TokenOptions) FinishError!token.Response {
+    /// query): `state` checked, then `iss` against the flow's server (RFC
+    /// 9207, required when the metadata advertises it), then the code
+    /// exchanged with the verifier, by the client that asked for it. A
+    /// refusal at either step is `.refused`.
+    pub fn finish(flow: *const AuthorizationFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, redirect: []const u8, options: ExchangeOptions) FinishError!token.Response {
         const query = if (std.mem.findScalar(u8, redirect, '?') != null) authorize.queryOf(redirect) else redirect;
         // The code is a secret until spent: decoded into wiped memory.
         var scratch = aegis.SecretBytes.init(gpa, query.len) catch return error.OutOfMemory;
@@ -446,28 +478,33 @@ pub const AuthorizationFlow = struct {
         scratch.resizeWithinCapacity(query.len) catch unreachable;
         const callback = try authorize.readCallback(query, .{
             .state = &flow.state,
-            .issuer = server.issuer,
-            .issuer_required = server.authorization_response_iss_parameter_supported,
+            .issuer = flow.server.issuer,
+            .issuer_required = flow.server.authorization_response_iss_parameter_supported,
         }, scratch.exposeMut());
         const code = switch (callback) {
             .refused => |e| return .{ .refused = e },
             .code => |c| c,
         };
-        var exchange = options;
-        if (exchange.resources.len == 0) exchange.resources = flow.resources;
-        return requestToken(gpa, io, http, server, client, .{ .authorization_code = .{
+        return requestToken(gpa, io, http, flow.server, flow.client, .{ .authorization_code = .{
             .code = code,
             .redirect_uri = flow.redirect_uri,
             .code_verifier = flow.pkce.verifier.expose(),
-        } }, .{ .requested_scope = flow.scope }, exchange);
+        } }, .{ .requested_scope = flow.scope }, options.of(flow.dpop, flow.resources));
     }
 };
 
 /// Device authorization (RFC 8628): `begin` asks for the codes the person
 /// is shown, `poll` makes one token request with the device code, and
-/// `wait` polls at the server's interval until the person has finished.
+/// `wait` polls at the server's interval until the person has finished. The
+/// flow keeps the server and the client that asked, and the DPoP key the
+/// tokens are bound to.
 pub const DeviceFlow = struct {
     authorization: device.Authorization,
+    /// Borrowed until the flow's last call, as `client`'s strings are.
+    server: *const Server,
+    client: Client,
+    /// Borrowed: every token request carries a proof of its key.
+    dpop: ?*dpop.Session,
     /// The scope asked: the granted one when the answer names none.
     /// Borrowed from `begin`'s request.
     scope: ?[]const u8,
@@ -476,7 +513,7 @@ pub const DeviceFlow = struct {
 
     pub const Begun = union(enum) {
         flow: DeviceFlow,
-        refused: @import("../errors.zig").ErrorResponse,
+        refused: errors.ErrorResponse,
     };
 
     pub const BeginError = fetch.Error || client_auth.Error || device.ReadError || error{
@@ -484,18 +521,33 @@ pub const DeviceFlow = struct {
         NoDeviceEndpoint,
     };
 
+    pub const BeginOptions = struct {
+        /// The client's DPoP session: every poll carries a proof of its key,
+        /// and the tokens come back bound to it (RFC 9449 §5). Null asks for
+        /// bearer tokens.
+        dpop: ?*dpop.Session = null,
+        /// The request for the codes: its `extra` follows the request's own.
+        exchange: ExchangeOptions = .{},
+    };
+
     /// Asks `server` for a device's codes, for `client` (a public client
     /// sends its id; a confidential one authenticates as at the token
-    /// endpoint).
-    pub fn begin(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, request: device.Request, options: TokenOptions) BeginError!Begun {
+    /// endpoint). `server`, `client`'s strings, `request`'s `scope` and
+    /// `resources` and the session are borrowed until the flow's last call.
+    pub fn begin(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, request: device.Request, options: BeginOptions) BeginError!Begun {
         const endpoint = server.endpoint(.device_authorization, client.mutualTls()) orelse return error.NoDeviceEndpoint;
+        const exchange = options.exchange;
+        var ask = request;
+        const extra = try std.mem.concat(gpa, form.Pair, &.{ request.extra, exchange.extra });
+        defer gpa.free(extra);
+        ask.extra = extra;
         const now = std.Io.Clock.real.now(io);
-        var form_request = try device.request(gpa, io, client, request, .{ .issuer = server.issuer, .now = now });
+        var form_request = try device.request(gpa, io, client, ask, .{ .issuer = server.issuer, .now = now });
         defer form_request.deinit();
-        var answer = try fetch.postForm(gpa, io, http, endpoint, &form_request, null, options.max_bytes, options.fetch);
+        var answer = try fetch.postForm(gpa, io, http, endpoint, &form_request, null, exchange.max_bytes, exchange.fetch);
         defer answer.deinit();
-        return switch (try device.readAuthorization(gpa, answer.status, answer.body.expose(), .{ .now = now, .max_bytes = options.max_bytes })) {
-            .authorization => |a| .{ .flow = .{ .authorization = a, .scope = request.scope, .resources = request.resources } },
+        return switch (try device.readAuthorization(gpa, answer.status, answer.body.expose(), .{ .now = now, .max_bytes = exchange.max_bytes })) {
+            .authorization => |a| .{ .flow = .{ .authorization = a, .server = server, .client = client, .dpop = options.dpop, .scope = request.scope, .resources = request.resources } },
             .refused => |e| .{ .refused = e },
         };
     }
@@ -514,14 +566,12 @@ pub const DeviceFlow = struct {
         slow_down,
         /// Refused for good: `access_denied`, `expired_token`, or another
         /// error.
-        refused: @import("../errors.zig").ErrorResponse,
+        refused: errors.ErrorResponse,
     };
 
     /// One token request with the device code.
-    pub fn poll(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, options: TokenOptions) TokenError!Poll {
-        var exchange = options;
-        if (exchange.resources.len == 0) exchange.resources = flow.resources;
-        const response = try requestToken(gpa, io, http, server, client, .{ .device_code = .{ .device_code = flow.authorization.device_code } }, .{ .requested_scope = flow.scope }, exchange);
+    pub fn poll(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) TokenError!Poll {
+        const response = try requestToken(gpa, io, http, flow.server, flow.client, .{ .device_code = .{ .device_code = flow.authorization.device_code } }, .{ .requested_scope = flow.scope }, options.of(flow.dpop, flow.resources));
         return switch (response) {
             .tokens => |t| .{ .tokens = t },
             .refused => |e| switch (e.code) {
@@ -545,7 +595,7 @@ pub const DeviceFlow = struct {
     /// the server's refusal. At least the interval passes on the awake clock
     /// before each request (RFC 8628 §3.5). Each wait is `io`'s sleep, so
     /// canceling the task ends it.
-    pub fn wait(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, options: TokenOptions) WaitError!token.Response {
+    pub fn wait(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) WaitError!token.Response {
         while (true) {
             const now = std.Io.Clock.real.now(io);
             const seconds: i64 = time.unixSeconds(now);
@@ -557,7 +607,7 @@ pub const DeviceFlow = struct {
             // (Windows times it on interrupt time, not on the awake clock),
             // so the clock decides when the interval has passed.
             while (std.Io.Clock.awake.now(io).compare(.lt, due.raw)) try due.wait(io);
-            switch (try flow.poll(gpa, io, http, server, client, options)) {
+            switch (try flow.poll(gpa, io, http, options)) {
                 .tokens => |t| return .{ .tokens = t },
                 .refused => |e| return .{ .refused = e },
                 .pending, .slow_down => {},

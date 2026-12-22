@@ -102,6 +102,8 @@ pub const register = http_flow.register;
 /// The tokens a store keeps, refreshed first when they are about to expire.
 pub const fresh = http_flow.fresh;
 pub const TokenOptions = http_flow.TokenOptions;
+/// What a flow's exchange needs beyond the parties the flow keeps.
+pub const ExchangeOptions = http_flow.ExchangeOptions;
 pub const TokenError = http_flow.TokenError;
 pub const RefreshError = http_flow.RefreshError;
 pub const IdJagError = http_flow.IdJagError;
