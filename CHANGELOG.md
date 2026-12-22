@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `RemoteKeySet` and `Introspector` keep their lifetimes and the cooldown on a clock nobody sets (`.boot`): a system clock stepped back neither stops the fetches nor lengthens what is kept. `Snapshot.fresh_until` and `usable_until` are seconds on that clock.
 - `oauth.fresh` answered `invalid_grant` reads the store again: when another task has renewed the tokens since, it uses what that task saved, and forgets the entry only while it holds the refresh token refused.
 - `oauth.fresh` saves renewed tokens whatever cancel lands meanwhile; the cancel is met after.
+- `dpop.Session.headers` wipes and frees the access token's copy when its last allocation fails.
 
 ## [0.5.1] - 2026-12-21
 

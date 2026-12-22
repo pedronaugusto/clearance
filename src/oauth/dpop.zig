@@ -122,6 +122,7 @@ pub const Session = struct {
         authorization.resizeWithinCapacity(prefix.len + set.access_token.len) catch unreachable;
         @memcpy(authorization.exposeMut()[0..prefix.len], prefix);
         @memcpy(authorization.exposeMut()[prefix.len..], set.access_token);
+        errdefer authorization.deinit(gpa);
         return .{ .authorization = authorization, .dpop = try out.toOwnedSlice(), .gpa = gpa };
     }
 };
@@ -155,6 +156,27 @@ test "a proof is refused for a target that is no request URI it can name as htu"
         try expect.failure(error.InvalidTarget, session.proof(gpa, testing.io, &out.writer, "POST", target, null));
     }
     try expect.equal(@as(usize, 0), out.written().len);
+}
+
+test "the headers of a request free what they hold when an allocation fails" {
+    const gpa = testing.allocator;
+    var private = try clearance.jwk.PrivateKey.parse(gpa, "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}", .{});
+    defer private.deinit();
+    var session: Session = .init(try .fromJwk(&private, null));
+    var set = try token.TokenSet.init(gpa, .{ .access_token = "at-1", .token_type = .dpop });
+    defer set.deinit();
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        // No buffer grows or shrinks in place, so the proof's copy is an allocation too.
+        var failing: testing.FailingAllocator = .init(gpa, .{ .fail_index = fail_index, .resize_fail_index = 0 });
+        var h = session.headers(failing.allocator(), testing.io, "GET", "https://rs.example/mcp", &set) catch |err| {
+            try expect.equal(error.OutOfMemory, err);
+            continue;
+        };
+        h.deinit();
+        break;
+    }
+    try testing.expect(fail_index > 1);
 }
 
 test "a session keeps each server's nonce and signs proofs the server verifies" {
