@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-22
+
+### Changed
+
+- Pins strand 0.16.2, uplink 0.12.3 and cloak 0.25.3. A program that names uplink itself names that version, or its `uplink.Client` is not the one `clearance.oauth` takes.
+
 ## [0.6.0] - 2026-12-22
 
 ### Breaking

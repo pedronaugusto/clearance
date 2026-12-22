@@ -1,6 +1,6 @@
 .{
     .name = .clearance,
-    .version = "0.6.0",
+    .version = "0.6.1",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x2f4ccbd6f8a602f9, // Changing this has security and trust implications.
     // What a consumer fetches: the module and its documents. The tests,
@@ -21,16 +21,16 @@
         },
 
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.1#77aa2a51792e651fe74135257894cc9b9f64f65c",
-            .hash = "strand-0.16.1-8LNWVm5zJwD60l37Fxj7RuKwnpMSOsjaAVuI_fLEzUos",
+            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.2#9d79523260da3c3ceac2eb670c17651ef39d316e",
+            .hash = "strand-0.16.2-8LNWVgnXJwCVOB1XcowXouHSNxRlq8E1YbWf2ge4nXaS",
         },
         .cloak = .{
-            .url = "git+https://github.com/pedronaugusto/cloak?ref=v0.25.2#96fdefa8022865af231b880dd5a7917002f515dd",
-            .hash = "cloak-0.25.2-9onwcWmagQCz6XGU3fbkYG5ixnrp_MyQ8L5TxQQxwpll",
+            .url = "git+https://github.com/pedronaugusto/cloak?ref=v0.25.3#15aa59c232dd1fe1b454a3dce6e67d29ef67da53",
+            .hash = "cloak-0.25.3-9onwcRTRgQDBPKzxu2L6w2rnX0GwTicpNIKj3nCYvBAG",
         },
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.12.1#6525c4c52778cc8b417f359c678188b8bf5f204d",
-            .hash = "uplink-0.12.1-0eVSJvPBIwC-jGHBybiFuQWyH8apLaLiXyoEamWjbbgi",
+            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.12.3#8fa38073f8306e6903c53ddfe99981e8e4ea05e3",
+            .hash = "uplink-0.12.3-0eVSJtIEJACOzJGlz_VWm2zRZzx0qLQpdjNEhfuLUUsK",
             .lazy = true,
         },
     },
@@ -40,8 +40,8 @@
             .hash = "preflight-0.23.1-LX1ZwoEuOADMu1kzfkW-04R6AAHtfDV_ctYo7WRDochB",
         },
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.0#b92eb37a348af71e193068369c13ad9ff45f7d5f",
-            .hash = "shakedown-0.8.0-BR8U402uHQCxCM_tR_VVDF3Ub8vARHbSZtM_MGNyRZG4",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.2#7a7dce0fff25659118aab308eac96af5e6c8bed0",
+            .hash = "shakedown-0.8.2-BR8U48PmHwArA_nlizF01C7IfnVBIKbNUwxHpecE73B-",
         },
     },
 }
