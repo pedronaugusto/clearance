@@ -160,13 +160,18 @@ token for that client alone. A `TokenStore` (load, save, forget) keeps sets by k
 one ships, a durable one is the caller's. A 403 `insufficient_scope` names the scopes to ask
 again, the granted ones kept.
 
-**Refreshing.** A `Refresher` per store gives the set under a key, renewed first within a margin of
-its expiry (60 s, longer than a request in flight). One task per key renews; those that ask
+**Refreshing.** A `Refresher` per store gives the set under a key, renewed first within a margin
+of its expiry (60 s, longer than a request in flight). One task per key renews; those that ask
 meanwhile wait, then read the store or take that task's failure, so tasks that ask at once send a
-refresh token once, and a dead server costs them one timeout. A canceled task passes the turn to
-one that waits, which sends the token the store still holds. Refused `invalid_grant`, it reads the store again before it forgets, for
-another refresher on the same store may have renewed the set, and a save is never cut short by a
-cancel. A set that names no client, or another, is used until it expires and never refreshed.
+refresh token once, and a dead server costs them one `exchange` (30 s). A task canceled before it
+sends the refresh token ends at once and passes the turn to one that waits. A refresh token sent
+is spent, and the answer alone holds the next one: from the request until the answer is in the
+store a cancel waits, for `exchange` and the store's own time at most, and the set is returned.
+When `exchange` ends a renewal nobody knows whether the server took the token: the call is
+`TimedOut` and the store keeps what it had, which the next call sends again. Refused
+`invalid_grant`, it reads the store again before it forgets, for another refresher on the same
+store may have renewed the set. A set that names no client, or another, is used until it expires
+and never refreshed.
 
 **Resource server.** `bearer.Verifier` reads `Authorization: Bearer` (never the query
 parameter, the form body only when asked), checks a JWT access token through a key set or

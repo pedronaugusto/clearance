@@ -3,12 +3,18 @@
 //! for it wait and take what that task saved, or its failure. Tasks that ask
 //! at once send a refresh token once, as a server that ends the grant when
 //! one comes twice needs, and a server that does not answer costs them one
-//! timeout.
+//! `Options.exchange`.
 //!
-//! A task canceled while it renews passes the turn to one that waits, which
-//! sends the refresh token the store still holds. A store shared with other
-//! refreshers, in this process or another, is read again when the server
-//! refuses a refresh token: what another saved meanwhile is the set to use.
+//! A cancel ends a task at once until it sends the refresh token: its turn
+//! passes to one that waits, and nothing was spent. From there until the
+//! answer is in the store the cancel waits, `Options.exchange` and the
+//! store's own time at most, for the answer holds the only refresh token
+//! that is still good. The task then has its set, and meets the cancel at
+//! its next cancelation point.
+//!
+//! A store shared with other refreshers, in this process or another, is
+//! read again when the server refuses a refresh token: what another saved
+//! meanwhile is the set to use.
 const std = @import("std");
 const aegis = @import("aegis");
 const uplink = @import("uplink");
@@ -31,9 +37,25 @@ pub const Options = struct {
     /// in flight, so a token given out does not expire on its way. A part of
     /// a second counts as a whole one.
     margin: std.Io.Duration = .fromSeconds(60),
+    /// How long one renewal may take from its request to its answer, and so
+    /// how long a cancel waits for it, beside the store's own time. A
+    /// negative one is zero. `FreshOptions.token`'s timeout ends a renewal
+    /// sooner, never later.
+    ///
+    /// A renewal ended so is `TimedOut`, and the store keeps what it had.
+    /// Nobody knows then whether the server took the refresh token: the next
+    /// call sends it again, and a server that did take it may end the grant.
+    ///
+    /// An `Io` with no task to spare cannot keep a timeout: there a renewal
+    /// is refused with `ConcurrencyUnavailable`. A name looked up by a libc
+    /// that cannot be interrupted (`std.Io.Threaded` on macOS) is waited for
+    /// past the limit, with nothing sent.
+    exchange: std.Io.Duration = .fromSeconds(30),
 };
 
 pub const FreshOptions = struct {
+    /// Its timeout counts for a renewal where it ends before
+    /// `Options.exchange` does.
     token: flow.TokenOptions = .{},
     /// Given the renewed tokens, the caller's to save again and to free,
     /// when the store fails to save them (`fresh` returns the store's error);
@@ -72,7 +94,8 @@ const Renewal = struct {
         /// The answer is in the store: a set, or none.
         settled,
         failed: FreshError,
-        /// Its task was canceled: the turn is another's.
+        /// Its task was canceled before it sent the refresh token: the turn
+        /// is another's.
         canceled,
     };
 };
@@ -104,6 +127,12 @@ pub fn deinit(r: *Refresher) void {
 /// One task at a time renews a key, with the server, the client and the
 /// options it was called with. The others wait for it: they take the set it
 /// saved, though it be within the margin again, or its failure.
+///
+/// After `error.Canceled` the store holds no refresh token this task sent. A
+/// cancel that lands once the token is sent waits for the renewal to end,
+/// and the renewed set is returned. After `error.TimedOut` the store keeps
+/// the set it had, whose refresh token the server may have taken
+/// (`Options.exchange`).
 pub fn fresh(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, options: FreshOptions) FreshError!?TokenSet {
     var margin = r.options.margin;
     while (true) {
@@ -158,7 +187,7 @@ const Turn = union(enum) {
     renew: *Renewal,
     /// Another did.
     settled,
-    /// Another began to and was canceled.
+    /// Another began to and was canceled before it sent the refresh token.
     canceled,
 };
 
@@ -214,30 +243,57 @@ fn renew(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, serve
             .due => |due| due,
         };
         defer set.deinit();
-        switch (try flow.refresh(r.gpa, io, http, server, client, &set, options.token)) {
-            .refused => |e| {
-                if (e.code != .invalid_grant) return error.RefreshRefused;
-                // Spent through another refresher since it was read: what
-                // that one saved is the set to use, or to renew in its turn.
-                if (!try r.keeps(io, key, set.refresh_token.?)) continue;
-                try r.tokens.forget(io, key);
-                return null;
-            },
-            .tokens => |renewed| {
-                var kept = renewed;
-                // The server has retired the refresh token sent: from here a
-                // cancel waits until the one it gave in its place is kept.
-                const protection = io.swapCancelProtection(.blocked);
-                const saved = r.tokens.save(io, key, &kept);
-                _ = io.swapCancelProtection(protection);
-                saved catch |err| {
-                    if (options.unsaved) |unsaved| unsaved.* = kept else kept.deinit();
-                    return err;
-                };
-                return kept;
-            },
+        // A cancel the store did not meet is met here, while it costs nothing.
+        try io.checkCancel();
+        switch (try r.spend(io, http, key, server, client, &set, options)) {
+            .answer => |answer| return answer,
+            .superseded => {},
         }
     }
+}
+
+const Spent = union(enum) {
+    /// The renewed set, saved; null when the grant is over, and forgotten.
+    answer: ?TokenSet,
+    /// Refused, for another refresher spent the token since it was read: what
+    /// that one saved is the set to use, or to renew in its turn.
+    superseded,
+};
+
+/// Sends `set`'s refresh token and keeps what the server answers. A refresh
+/// token sent is spent, and the answer alone holds the next one: no cancel
+/// comes between the two, and the exchange's deadline bounds the wait.
+fn spend(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, set: *const TokenSet, options: FreshOptions) FreshError!Spent {
+    var bounded = options.token;
+    bounded.fetch.timeout = r.deadline(io, options.token.fetch.timeout);
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    switch (try flow.refresh(r.gpa, io, http, server, client, set, bounded)) {
+        .refused => |e| {
+            if (e.code != .invalid_grant) return error.RefreshRefused;
+            if (!try r.keeps(io, key, set.refresh_token.?)) return .superseded;
+            try r.tokens.forget(io, key);
+            return .{ .answer = null };
+        },
+        .tokens => |renewed| {
+            var kept = renewed;
+            r.tokens.save(io, key, &kept) catch |err| {
+                if (options.unsaved) |unsaved| unsaved.* = kept else kept.deinit();
+                return err;
+            };
+            return .{ .answer = kept };
+        },
+    }
+}
+
+/// When a renewal that begins now is given up: `Options.exchange` from now,
+/// or where `asked`, the caller's timeout, ends if that is earlier. A moment
+/// and not a span, for a request sent again with a DPoP nonce shares it.
+fn deadline(r: *const Refresher, io: std.Io, asked: std.Io.Timeout) std.Io.Timeout {
+    const own: std.Io.Clock.Timestamp = .fromNow(io, .{ .raw = aegis.units.clampSpan(r.options.exchange), .clock = .awake });
+    const end = aegis.units.clampTimeout(asked).toTimestamp(io) orelse return .{ .deadline = own };
+    const callers = end.toClock(io, .awake);
+    return .{ .deadline = if (callers.compare(.lt, own)) callers else own };
 }
 
 /// Whether the store still holds `refresh_token` under `key`.

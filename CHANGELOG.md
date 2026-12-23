@@ -21,7 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `oauth.uplink`: the uplink whose `Client` and `Diagnostics` the calls of `clearance.oauth` take.
-- `oauth.Refresher`: a store's tokens kept fresh for any number of tasks. One task refreshes a key at a time; the others wait and take the set it saved, or its failure, and one of them takes over when it is canceled.
+- `oauth.Refresher`: a store's tokens kept fresh for any number of tasks. One task refreshes a key at a time; the others wait and take the set it saved, or its failure, and one of them takes over when it is canceled before its request. From the request until the new set is saved a cancel waits, so the refresh token the server gave is never lost to one. `oauth.Refresher.Options.exchange`, 30 seconds, bounds that wait, and every renewal: one with no answer by then is `TimedOut`. On an `Io` with no task to spare, which can keep no timeout, a renewal is refused with `ConcurrencyUnavailable`.
 - `oauth.bearer.Verifier.verify` and `grants`, the two halves of `check`: the token, its binding and its proof once per request, then the scopes any number of times, asking nothing of the network. `oauth.bearer.Principal.scheme` is what the token was presented as.
 - `oauth.TokenSet.client_id`, the client a grant gave the tokens to, written and read with the set, and `oauth.TokenSet.belongsTo`. `oauth.token.ReadOptions.client_id` is what a token response read by hand names.
 - `clearance.time.Span` and `clearance.time.wholeSeconds`: a `std.Io.Duration` in the whole seconds a token's dates are counted in.

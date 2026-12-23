@@ -72,11 +72,13 @@ const Endpoint = struct {
 
 /// What one call of `fresh` came to.
 const Answer = struct {
+    /// What it is called with.
+    options: oauth.FreshOptions = .{},
     set: ?oauth.TokenSet = null,
     failure: ?oauth.FreshError = null,
 
     fn ask(a: *Answer, refresher: *oauth.Refresher, io: Io, http: *uplink.Client, server: *const oauth.metadata.AuthorizationServer) void {
-        a.set = refresher.fresh(io, http, key, server, app, .{}) catch |err| {
+        a.set = refresher.fresh(io, http, key, server, app, a.options) catch |err| {
             a.failure = err;
             return;
         };
@@ -98,6 +100,54 @@ const Waits = struct {
     }
 };
 const Waited = shakedown.Layer(Waits, .{ .futexWait = Waits.futexWait });
+
+/// Cancels a task from one of its own, which waits as long as the cancel does.
+const Cancel = struct {
+    over: Io.Event = .unset,
+
+    fn run(c: *Cancel, io: Io, task: *Io.Future(void)) void {
+        task.cancel(io);
+        c.over.set(io);
+    }
+
+    /// Fails if the canceled task has ended: a cancel it met ends it well
+    /// within this.
+    fn expectWaiting(c: *Cancel, io: Io) !void {
+        try expect.failure(error.Timeout, c.over.waitTimeout(io, .{ .duration = .{ .raw = .fromMilliseconds(100), .clock = .awake } }));
+    }
+};
+
+/// A store no cancel ends a read of: the second one, which a task makes with
+/// the turn to renew, lasts until that task is canceled, and leaves the
+/// cancel to be met after it.
+const Unhurried = struct {
+    store: oauth.TokenStore = .{ .loadFn = load, .saveFn = save, .forgetFn = forget },
+    memory: *oauth.store.Memory,
+    reads: std.atomic.Value(u32) = .init(0),
+    /// Set when the second read has begun.
+    reading: Io.Event = .unset,
+
+    fn load(s: *oauth.TokenStore, gpa: std.mem.Allocator, io: Io, under: []const u8) oauth.store.LoadError!?oauth.TokenSet {
+        const u: *Unhurried = @fieldParentPtr("store", s);
+        const set = try u.memory.store.load(gpa, io, under);
+        if (u.reads.fetchAdd(1, .monotonic) == 1) {
+            u.reading.set(io);
+            var never: Io.Event = .unset;
+            never.wait(io) catch io.recancel();
+        }
+        return set;
+    }
+
+    fn save(s: *oauth.TokenStore, io: Io, under: []const u8, set: *const oauth.TokenSet) oauth.store.SaveError!void {
+        const u: *Unhurried = @fieldParentPtr("store", s);
+        return u.memory.store.save(io, under, set);
+    }
+
+    fn forget(s: *oauth.TokenStore, io: Io, under: []const u8) Io.Cancelable!void {
+        const u: *Unhurried = @fieldParentPtr("store", s);
+        return u.memory.store.forget(io, under);
+    }
+};
 
 /// Keeps a set in `tokens` that expires `left` seconds from now, for
 /// `client_id`.
@@ -151,7 +201,7 @@ test "ten tasks on an expiring key send one refresh" {
     }
 }
 
-test "a canceled refresher hands over" {
+test "a cancel while the server answers waits until the new set is kept" {
     const gpa = testing.allocator;
     const io = testing.io;
     var e: Endpoint = undefined;
@@ -171,22 +221,140 @@ test "a canceled refresher hands over" {
     defer second.deinit();
     var refreshing = io.concurrent(Answer.ask, .{ &first, &refresher, io, &http, &e.metadata }) catch return error.SkipZigTest;
     defer refreshing.cancel(io); // canceled below, unless the test ended before
+    var cancel: Cancel = .{};
+    var canceling: ?Io.Future(void) = null;
+    defer if (canceling) |*task| task.await(io);
+    defer e.go.set(io); // before the waits for both, however the test ends
     try e.asked.wait(io);
+    var waited: Waited = .init(io, .{});
+    var waiting = io.concurrent(Answer.ask, .{ &second, &refresher, waited.io(), &http, &e.metadata }) catch return error.SkipZigTest;
+    defer waiting.cancel(io); // awaited below, unless the test ended before
+    try waited.state.waiting.wait(io);
+    canceling = io.concurrent(Cancel.run, .{ &cancel, io, &refreshing }) catch return error.SkipZigTest;
+    try cancel.expectWaiting(io);
+    e.go.set(io);
+    canceling.?.await(io);
+    waiting.await(io);
+    // The canceled task has the set, and so has the one that waited for it.
+    for ([_]*const Answer{ &first, &second }) |answer| {
+        try expect.equal(@as(?oauth.FreshError, null), answer.failure);
+        try testing.expectEqualStrings("at-1", answer.set.?.access_token);
+    }
+    try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
+    var kept = (try memory.store.load(gpa, io, key)).?;
+    defer kept.deinit();
+    try testing.expectEqualStrings("rt-1", kept.refresh_token.?);
+}
+
+test "a refresher canceled before its request sends none, and hands over" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var e: Endpoint = undefined;
+    try e.start(io);
+    defer e.stop(io);
+    e.go.set(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    try keep(&memory.store, io, 10, "app");
+    var unhurried: Unhurried = .{ .memory = &memory };
+    var refresher: oauth.Refresher = .init(gpa, &unhurried.store, .{});
+    defer refresher.deinit();
+
+    var first: Answer = .{};
+    defer first.deinit();
+    var second: Answer = .{};
+    defer second.deinit();
+    var refreshing = io.concurrent(Answer.ask, .{ &first, &refresher, io, &http, &e.metadata }) catch return error.SkipZigTest;
+    defer refreshing.cancel(io); // canceled below, unless the test ended before
+    try unhurried.reading.wait(io);
     var waited: Waited = .init(io, .{});
     var waiting = io.concurrent(Answer.ask, .{ &second, &refresher, waited.io(), &http, &e.metadata }) catch return error.SkipZigTest;
     defer waiting.cancel(io); // awaited below, unless the test ended before
     try waited.state.waiting.wait(io);
     refreshing.cancel(io);
     try expect.equal(@as(?oauth.FreshError, error.Canceled), first.failure);
-    e.go.set(io);
-    // The one that waited has no failure of the first's: it refreshes itself.
+    // The one that waited has no failure of the first's: it refreshes itself,
+    // with the one request the server gets.
     waiting.await(io);
     try expect.equal(@as(?oauth.FreshError, null), second.failure);
-    try testing.expectEqualStrings("at-2", second.set.?.access_token);
-    try expect.equal(@as(u32, 2), e.requests.load(.monotonic));
+    try testing.expectEqualStrings("at-1", second.set.?.access_token);
+    try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
     var kept = (try memory.store.load(gpa, io, key)).?;
     defer kept.deinit();
-    try testing.expectEqualStrings("rt-2", kept.refresh_token.?);
+    try testing.expectEqualStrings("rt-1", kept.refresh_token.?);
+}
+
+test "a server that never answers costs one exchange, or the caller's shorter timeout, a cancel pending or not" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    // In seconds: what the caller asks, and when the renewal ends.
+    const cases = [_]struct { asked: ?i64, canceled: bool, ends: i64 }{
+        .{ .asked = null, .canceled = false, .ends = 20 },
+        .{ .asked = null, .canceled = true, .ends = 20 },
+        .{ .asked = 5, .canceled = true, .ends = 5 },
+        .{ .asked = 60, .canceled = false, .ends = 20 },
+    };
+    for (cases) |case| {
+        var e: Endpoint = undefined;
+        try e.start(io);
+        defer e.stop(io);
+        // The refresher's time, which only this test moves.
+        var clock: shakedown.Clock = .init(io, .{});
+        const timed = clock.io();
+        var http: uplink.Client = .init(gpa, .{});
+        defer http.deinit(timed);
+        var memory: oauth.store.Memory = .init(gpa);
+        defer memory.deinit();
+        try keep(&memory.store, timed, 10, "app");
+        var refresher: oauth.Refresher = .init(gpa, &memory.store, .{ .exchange = .fromSeconds(20) });
+        defer refresher.deinit();
+
+        var answer: Answer = .{};
+        if (case.asked) |asked| answer.options.token.fetch.timeout = .{ .duration = .{ .raw = .fromSeconds(asked), .clock = .awake } };
+        defer answer.deinit();
+        var refreshing = io.concurrent(Answer.ask, .{ &answer, &refresher, timed, &http, &e.metadata }) catch return error.SkipZigTest;
+        defer refreshing.cancel(io); // ended below, unless the test ended before
+        var cancel: Cancel = .{};
+        var canceling: ?Io.Future(void) = null;
+        defer if (canceling) |*task| task.await(io);
+        defer e.go.set(io); // before the waits for both, however the test ends
+        try e.asked.wait(io);
+        if (case.canceled) {
+            canceling = io.concurrent(Cancel.run, .{ &cancel, io, &refreshing }) catch return error.SkipZigTest;
+            try cancel.expectWaiting(io);
+        }
+        // A second short of its end the renewal still waits, with a timer set.
+        clock.advance(.fromSeconds(case.ends - 1));
+        try clock.awaitArmed(1, .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } });
+        clock.advance(.fromSeconds(1));
+        if (canceling) |*task| task.await(io) else refreshing.await(io);
+
+        try expect.equal(@as(?oauth.FreshError, error.TimedOut), answer.failure);
+        try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
+        var kept = (try memory.store.load(gpa, io, key)).?;
+        defer kept.deinit();
+        try testing.expectEqualStrings("rt-0", kept.refresh_token.?);
+    }
+}
+
+test "a negative exchange is zero: a renewal sends nothing" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var e: Endpoint = undefined;
+    try e.start(io);
+    defer e.stop(io);
+    e.go.set(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    try keep(&memory.store, io, 10, "app");
+    var refresher: oauth.Refresher = .init(gpa, &memory.store, .{ .exchange = .fromSeconds(-1) });
+    defer refresher.deinit();
+    try expect.failure(error.TimedOut, refresher.fresh(io, &http, key, &e.metadata, app, .{}));
+    try expect.equal(@as(u32, 0), e.requests.load(.monotonic));
 }
 
 test "a refresh that fails is the failure of every task that waited for it, and of no later one" {
