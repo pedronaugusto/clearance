@@ -842,8 +842,12 @@ fn writeProtected(gpa: std.mem.Allocator, out: *Writer, header: SignHeader, alg:
         for (written_names) |n| if (std.mem.eql(u8, n, m.name)) return error.InvalidHeader;
         for (header.extra[0..i]) |earlier| if (std.mem.eql(u8, earlier.name, m.name)) return error.InvalidHeader;
         if (m.value == .raw) {
-            var probe: std.heap.FixedBufferAllocator = .init(&.{});
-            _ = strand.json.parseLeaky(strand.json.Raw, probe.allocator(), m.value.raw, .{}) catch |err| if (err != error.OutOfMemory) return error.InvalidHeader;
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            _ = strand.json.parseLeaky(strand.json.Raw, arena.allocator(), m.value.raw, .{}) catch |err| return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => error.InvalidHeader,
+            };
         }
     }
     var header_json: Writer.Allocating = .init(gpa);

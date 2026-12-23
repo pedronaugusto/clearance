@@ -328,6 +328,23 @@ test "a header of many members is read whole in the scratch asked for, and named
     try expect.failure(error.ScratchTooSmall, jws.verify(out.written(), &keys, .{ .algorithms = &.{.hs256} }, scratch[0..out.written().len]));
 }
 
+test "a raw header member of any width is checked to its end" {
+    const secret: [32]u8 = @splat(0x31);
+    // Two hundred names in one object, more than strand checks without an allocator.
+    var raw: std.Io.Writer.Allocating = .init(gpa);
+    defer raw.deinit();
+    for (0..200) |i| try raw.writer.print("{c}\"x{d}\":0", .{ @as(u8, if (i == 0) '{' else ','), i });
+    const unclosed = raw.written().len;
+    try raw.writer.writeAll("},\"alg\":\"none\"");
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    const signer: jws.Signer = .{ .hmac = .{ .alg = .hs256, .secret = &secret } };
+    try jws.sign(gpa, std.testing.io, &out.writer, .{ .extra = &.{.{ .name = "x", .value = .{ .raw = raw.written()[0 .. unclosed + 1] } }} }, "p", signer);
+    for ([_][]const u8{ raw.written(), raw.written()[0..unclosed] }) |not_one| {
+        try expect.failure(error.InvalidHeader, jws.sign(gpa, std.testing.io, &out.writer, .{ .extra = &.{.{ .name = "x", .value = .{ .raw = not_one } }} }, "p", signer));
+    }
+}
+
 test "inspect reads a token it cannot verify, and refuses one that is not signed or not well formed" {
     var scratch: [4096]u8 = undefined;
     // RFC 7520 4.3's ES512 token, read without its key.
