@@ -9,8 +9,8 @@
 //! passes to one that waits, and nothing was spent. From there until the
 //! answer is in the store the cancel waits, `Options.exchange` and the
 //! store's own time at most (the server's own where `exchange` is null), for
-//! the answer holds the only refresh token that is still good. The task then has its set, and meets the cancel at
-//! its next cancelation point.
+//! the answer holds the only refresh token that is still good. The task then
+//! has its set, and meets the cancel at its next cancelation point.
 //!
 //! A store shared with other refreshers, in this process or another, is
 //! read again when the server refuses a refresh token: what another saved
