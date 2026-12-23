@@ -142,10 +142,15 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
         },
     });
-    // A project that depends on clearance by path for JWT alone, with nothing
-    // to fetch from: it asks for no uplink, since its build never calls
-    // `oauth`.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "clearance", .program = p.path("ci/consumer.zig"), .modules = &.{"clearance"} });
+    // A project that depends on clearance by path, with nothing to fetch
+    // from: it takes `clearance`, and `clearance.oauth` from the function that
+    // makes it, whose uplink is fetched already, asked for first.
+    tools.preflight.addConsumerCheck(b, p, .{
+        .package = "clearance",
+        .program = p.path("ci/consumer.zig"),
+        .modules = &.{"clearance"},
+        .functions = &.{"oauth"},
+    });
 }
 
 /// The tests run in `module` itself (`clearance` or `clearance.oauth`),
