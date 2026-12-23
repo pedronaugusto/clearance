@@ -204,6 +204,10 @@ pub const RefreshError = TokenError || error{
 /// New tokens for `set`'s refresh token, asking for the scope it was
 /// granted (RFC 6749 §6: a refresh keeps the grant's scope). `client` is
 /// the one `set` names. An answer without a refresh token keeps `set`'s.
+///
+/// A cancel after the request has left loses the new refresh token, and a
+/// server that retires a used one may then end the grant; `Refresher` keeps
+/// that token.
 pub fn refresh(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, set: *const TokenSet, options: TokenOptions) RefreshError!token.Response {
     if (!set.belongsTo(client.id)) return error.WrongClient;
     if (set.token_type == .dpop and options.dpop == null) return error.DpopRequired;
@@ -473,6 +477,9 @@ pub const AuthorizationFlow = struct {
     /// 9207, required when the metadata advertises it), then the code
     /// exchanged with the verifier, by the client that asked for it. A
     /// refusal at either step is `.refused`.
+    ///
+    /// A cancel after the request has left loses the tokens, and the code is
+    /// spent: a new sign-in is due.
     pub fn finish(flow: *const AuthorizationFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, redirect: []const u8, options: ExchangeOptions) FinishError!token.Response {
         const query = if (std.mem.findScalar(u8, redirect, '?') != null) authorize.queryOf(redirect) else redirect;
         // The code is a secret until spent: decoded into wiped memory.
@@ -573,7 +580,9 @@ pub const DeviceFlow = struct {
         refused: errors.ErrorResponse,
     };
 
-    /// One token request with the device code.
+    /// One token request with the device code. A cancel after the request has
+    /// left loses the tokens it may have brought, and the device code is then
+    /// spent: a new `begin` is due.
     pub fn poll(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) TokenError!Poll {
         const response = try requestToken(gpa, io, http, flow.server, flow.client, .{ .device_code = .{ .device_code = flow.authorization.device_code } }, .{ .requested_scope = flow.scope }, options.of(flow.dpop, flow.resources));
         return switch (response) {
@@ -598,7 +607,8 @@ pub const DeviceFlow = struct {
     /// Polls at the interval until the person has finished: the tokens, or
     /// the server's refusal. At least the interval passes on the awake clock
     /// before each request (RFC 8628 §3.5). Each wait is `io`'s sleep, so
-    /// canceling the task ends it.
+    /// canceling the task ends it, and costs nothing; a cancel during a
+    /// request is as `poll` says.
     pub fn wait(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) WaitError!token.Response {
         while (true) {
             const now = std.Io.Clock.real.now(io);
@@ -730,7 +740,9 @@ pub const RegisterError = fetch.Error || registration.WriteError || registration
     NoRegistrationEndpoint,
 };
 
-/// Registers a client with `server` (RFC 7591).
+/// Registers a client with `server` (RFC 7591). A cancel after the request
+/// has left loses the client's id and secret, and the server may keep a
+/// client nobody holds: registering again makes another.
 pub fn register(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client_metadata: registration.ClientMetadata, options: RegisterOptions) RegisterError!registration.Response {
     const endpoint = server.endpoint(.registration, options.mutual_tls) orelse return error.NoRegistrationEndpoint;
     var body: std.Io.Writer.Allocating = .init(gpa);
