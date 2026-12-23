@@ -69,29 +69,34 @@ pub const ClientMetadata = struct {
 
 pub const ApplicationType = enum { native, web };
 
-pub const WriteError = std.Io.Writer.Error || error{
+pub const WriteError = std.Io.Writer.Error || std.mem.Allocator.Error || error{
     /// `jwks` is not one JSON value.
     InvalidMetadata,
 };
 
-/// Writes the registration request's body (RFC 7591 §3.1), JSON.
-pub fn writeRequest(w: *std.Io.Writer, metadata: ClientMetadata) WriteError!void {
-    strand.json.write(w, metadata, .{ .nulls = .omit }) catch |err| return switch (err) {
+/// Writes the registration request's body (RFC 7591 §3.1), JSON. `gpa` holds
+/// what checking a large `jwks` takes, given back before this returns.
+pub fn writeRequest(gpa: std.mem.Allocator, w: *std.Io.Writer, metadata: ClientMetadata) WriteError!void {
+    strand.json.write(w, metadata, .{ .gpa = gpa, .nulls = .omit }) catch |err| return switch (err) {
         error.WriteFailed => error.WriteFailed,
+        error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidMetadata,
     };
 }
 
 /// Writes a client ID metadata document: the metadata and `client_id`, the
-/// document's own URL, which `url.clientIdDocument` checks.
-pub fn writeDocument(w: *std.Io.Writer, client_id: []const u8, metadata: ClientMetadata) (WriteError || url.ClientIdError)!void {
+/// document's own URL, which `url.clientIdDocument` checks. `gpa` is as
+/// `writeRequest` takes it.
+pub fn writeDocument(gpa: std.mem.Allocator, w: *std.Io.Writer, client_id: []const u8, metadata: ClientMetadata) (WriteError || url.ClientIdError)!void {
     _ = try url.clientIdDocument(client_id);
-    var open = strand.json.writeObjectOpen(w, metadata, .{ .nulls = .omit }) catch |err| return switch (err) {
+    var open = strand.json.writeObjectOpen(w, metadata, .{ .gpa = gpa, .nulls = .omit }) catch |err| return switch (err) {
         error.WriteFailed => error.WriteFailed,
+        error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidMetadata,
     };
     open.member("client_id", client_id) catch |err| return switch (err) {
         error.WriteFailed => error.WriteFailed,
+        error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidMetadata,
     };
     try open.close();
@@ -193,7 +198,7 @@ const expect = @import("shakedown").expect;
 test "RFC 7591 §3.1's request is written without its nulls" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try writeRequest(&out.writer, .{
+    try writeRequest(testing.allocator, &out.writer, .{
         .redirect_uris = &.{ "https://client.example.org/callback", "https://client.example.org/callback2" },
         .client_name = "My Example Client",
         .token_endpoint_auth_method = "client_secret_basic",
@@ -206,16 +211,39 @@ test "RFC 7591 §3.1's request is written without its nulls" {
 test "a client ID metadata document carries its own URL" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try writeDocument(&out.writer, "https://app.example/client.json", .{ .client_name = "App", .redirect_uris = &.{"http://127.0.0.1/cb"}, .token_endpoint_auth_method = "none" });
+    try writeDocument(testing.allocator, &out.writer, "https://app.example/client.json", .{ .client_name = "App", .redirect_uris = &.{"http://127.0.0.1/cb"}, .token_endpoint_auth_method = "none" });
     try testing.expectEqualStrings("{\"redirect_uris\":[\"http://127.0.0.1/cb\"],\"token_endpoint_auth_method\":\"none\",\"client_name\":\"App\",\"client_id\":\"https://app.example/client.json\"}", out.written());
-    try expect.failure(error.InvalidClientId, writeDocument(&out.writer, "http://app.example/client.json", .{}));
+    try expect.failure(error.InvalidClientId, writeDocument(testing.allocator, &out.writer, "http://app.example/client.json", .{}));
 }
 
 test "an application type is written by its name" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try writeRequest(&out.writer, .{ .client_name = "cli", .application_type = .native });
+    try writeRequest(testing.allocator, &out.writer, .{ .client_name = "cli", .application_type = .native });
     try testing.expectEqualStrings("{\"client_name\":\"cli\",\"application_type\":\"native\"}", out.written());
+}
+
+test "a JWK set of any width is written, and one that is no JSON value is refused" {
+    // Two hundred names in one object, more than strand checks without an allocator.
+    var set: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer set.deinit();
+    try set.writer.writeAll("{\"keys\":[]");
+    for (0..200) |i| try set.writer.print(",\"x{d}\":0", .{i});
+    const unclosed = set.written().len;
+    try set.writer.writeByte('}');
+    const jwks: strand.json.Raw = .{ .bytes = set.written() };
+
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try writeRequest(testing.allocator, &out.writer, .{ .jwks = jwks });
+    try testing.expect(std.mem.find(u8, out.written(), jwks.bytes) != null);
+    out.clearRetainingCapacity();
+    try writeDocument(testing.allocator, &out.writer, "https://app.example/client.json", .{ .jwks = jwks });
+    try testing.expect(std.mem.find(u8, out.written(), jwks.bytes) != null);
+
+    try expect.failure(error.OutOfMemory, writeRequest(testing.failing_allocator, &out.writer, .{ .jwks = jwks }));
+    try expect.failure(error.OutOfMemory, writeDocument(testing.failing_allocator, &out.writer, "https://app.example/client.json", .{ .jwks = jwks }));
+    try expect.failure(error.InvalidMetadata, writeRequest(testing.allocator, &out.writer, .{ .jwks = .{ .bytes = jwks.bytes[0..unclosed] } }));
 }
 
 test "RFC 7591 §3.2.1's response is read, the secret owned" {

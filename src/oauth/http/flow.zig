@@ -747,8 +747,8 @@ pub fn register(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server
     const endpoint = server.endpoint(.registration, options.mutual_tls) orelse return error.NoRegistrationEndpoint;
     var body: std.Io.Writer.Allocating = .init(gpa);
     defer body.deinit();
-    registration.writeRequest(&body.writer, client_metadata) catch |err| return switch (err) {
-        error.WriteFailed => error.OutOfMemory,
+    registration.writeRequest(gpa, &body.writer, client_metadata) catch |err| return switch (err) {
+        error.WriteFailed, error.OutOfMemory => error.OutOfMemory,
         error.InvalidMetadata => error.InvalidMetadata,
     };
     var answer = try fetch.postJson(gpa, io, http, endpoint, body.written(), options.initial_access_token, options.max_bytes, options.fetch);

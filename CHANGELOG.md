@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.bearer.Dpop.replay` has no default: write the replay set, or `null` for a resource that accepts a proof again within its life. `oauth.bearer.Principal.scheme` has none either.
 - `oauth.refresh` returns `error.WrongClient` for a set that names no client, or another than the one asking. Keep the set a grant returned, whole: an `oauth.TokenSet.Fields` built by hand names its client in `client_id`.
 - `oauth.TokenStore.load` and `loadFn` take `gpa` before `io`.
+- `oauth.registration.writeRequest` and `writeDocument` take `gpa` first, and `oauth.registration.WriteError` gains `OutOfMemory`.
 - `oauth.RemoteKeySet.Options.fetch` has a timeout of ten seconds. On an `Io` with no task to spare, which can keep no timeout, a fetch is refused with `ConcurrencyUnavailable`: write `.fetch = .{}` there, for a fetch that takes as long as the key server does.
 - `oauth.fresh` is `oauth.Refresher`: `.init(gpa, tokens, .{})` once for the store, then `refresher.fresh(io, http, key, server, client, options)` from any task. `oauth.FreshOptions.margin` is `oauth.Refresher.Options.margin`, a `std.Io.Duration`. `oauth.FreshError` gains `WrongClient` and `WaiterLimit`. A stored set that names no client, or another, is given until it expires and never refreshed: the answer is then null, and a sign-in is due.
 - The module `clearance.oauth` is made when a build asks for it: `@import("clearance").oauth(dependency) orelse return` in `build.zig`, in place of `dependency.module("clearance.oauth")`. A program that uses `clearance` alone fetches no uplink.
@@ -30,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `jwt.sign` signs claims held as a `std.json.Value`, and claims whose maps hold more than 128 keys, where both were `InvalidClaims`. Out of memory while the claims are written is `OutOfMemory`.
+- `oauth.register`, `oauth.registration.writeRequest` and `writeDocument` write a `jwks` whose objects hold more than 128 names, where it was `InvalidMetadata`.
 
 ## [0.6.1] - 2026-12-22
 
