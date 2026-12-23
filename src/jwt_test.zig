@@ -216,3 +216,15 @@ test "a claim the caller's type lacks is passed over, or refused when the valida
     try token(&out, "{\"exp\":1800000000,\"scope\":\"read\"}", "JWT");
     _ = try jwt.verify(Claims, out.written(), &keys, validation, now, &scratch);
 }
+
+test "claims held as a std.json.Value are signed as they stand" {
+    const claims = try std.json.parseFromSlice(std.json.Value, gpa, "{\"exp\":1800000000,\"scope\":\"read\"}", .{});
+    defer claims.deinit();
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try jwt.sign(gpa, std.testing.io, &out.writer, .{}, claims.value, .{ .hmac = .{ .alg = .hs256, .secret = &secret } });
+    var scratch: [4096]u8 = undefined;
+    const verified = try jwt.verify(struct { scope: []const u8 }, out.written(), &keys, base, now, &scratch);
+    try std.testing.expectEqualStrings("read", verified.claims.scope);
+    try expect.equal(@as(i64, 1800000000), verified.registered.exp.?);
+}

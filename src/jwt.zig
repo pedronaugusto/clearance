@@ -520,8 +520,8 @@ pub const SignError = jws.SignError || error{InvalidClaims};
 pub fn sign(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, header: jws.SignHeader, claims: anytype, signer: jws.Signer) SignError!void {
     var payload: std.Io.Writer.Allocating = .init(gpa);
     defer payload.deinit();
-    strand.json.write(&payload.writer, claims, .{ .nulls = .omit }) catch |err| return switch (err) {
-        error.WriteFailed => error.OutOfMemory,
+    strand.json.write(&payload.writer, claims, .{ .gpa = gpa, .nulls = .omit }) catch |err| return switch (err) {
+        error.WriteFailed, error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidClaims,
     };
     var with_type = header;

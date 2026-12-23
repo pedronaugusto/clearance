@@ -27,6 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `clearance.time.Span` and `clearance.time.wholeSeconds`: a `std.Io.Duration` in the whole seconds a token's dates are counted in.
 - `oauth.ExchangeOptions`, and the names `oauth.AuthorizationFlow.VerifyIdTokenError` and `VerifyNestedIdTokenError`.
 
+### Fixed
+
+- `jwt.sign` signs claims held as a `std.json.Value`, and claims whose maps hold more than 128 keys, where both were `InvalidClaims`. Out of memory while the claims are written is `OutOfMemory`.
+
 ## [0.6.1] - 2026-12-22
 
 ### Changed
