@@ -8,8 +8,8 @@
 //! A cancel ends a task at once until it sends the refresh token: its turn
 //! passes to one that waits, and nothing was spent. From there until the
 //! answer is in the store the cancel waits, `Options.exchange` and the
-//! store's own time at most, for the answer holds the only refresh token
-//! that is still good. The task then has its set, and meets the cancel at
+//! store's own time at most (the server's own where `exchange` is null), for
+//! the answer holds the only refresh token that is still good. The task then has its set, and meets the cancel at
 //! its next cancelation point.
 //!
 //! A store shared with other refreshers, in this process or another, is
@@ -46,16 +46,22 @@ pub const Options = struct {
     /// Nobody knows then whether the server took the refresh token: the next
     /// call sends it again, and a server that did take it may end the grant.
     ///
-    /// An `Io` with no task to spare cannot keep a timeout: there a renewal
-    /// is refused with `ConcurrencyUnavailable`. A name looked up by a libc
-    /// that cannot be interrupted (`std.Io.Threaded` on macOS) is waited for
-    /// past the limit, with nothing sent.
-    exchange: std.Io.Duration = .fromSeconds(30),
+    /// Null is no limit of its own: `FreshOptions.token`'s timeout alone ends
+    /// a renewal. It is for an `Io` with no task to spare, which cannot keep
+    /// a timeout and refuses a renewal that has one with
+    /// `ConcurrencyUnavailable`. With no timeout in either place a cancel
+    /// waits for as long as the server takes, and so do the tasks that wait
+    /// for the renewal.
+    ///
+    /// A name looked up by a libc that cannot be interrupted
+    /// (`std.Io.Threaded` on macOS) is waited for past the limit, with
+    /// nothing sent.
+    exchange: ?std.Io.Duration = .fromSeconds(30),
 };
 
 pub const FreshOptions = struct {
     /// Its timeout counts for a renewal where it ends before
-    /// `Options.exchange` does.
+    /// `Options.exchange` does, or where that is null.
     token: flow.TokenOptions = .{},
     /// Given the renewed tokens, the caller's to save again and to free,
     /// when the store fails to save them (`fresh` returns the store's error);
@@ -262,7 +268,8 @@ const Spent = union(enum) {
 
 /// Sends `set`'s refresh token and keeps what the server answers. A refresh
 /// token sent is spent, and the answer alone holds the next one: no cancel
-/// comes between the two, and the exchange's deadline bounds the wait.
+/// comes between the two, and the exchange's deadline, where it has one,
+/// bounds the wait.
 fn spend(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, set: *const TokenSet, options: FreshOptions) FreshError!Spent {
     var bounded = options.token;
     bounded.fetch.timeout = r.deadline(io, options.token.fetch.timeout);
@@ -287,13 +294,16 @@ fn spend(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, serve
 }
 
 /// When a renewal that begins now is given up: `Options.exchange` from now,
-/// or where `asked`, the caller's timeout, ends if that is earlier. A moment
-/// and not a span, for a request sent again with a DPoP nonce shares it.
+/// or where `asked`, the caller's timeout, ends if that is earlier or the
+/// only one; never with neither. A moment and not a span, for a request sent
+/// again with a DPoP nonce shares it.
 fn deadline(r: *const Refresher, io: std.Io, asked: std.Io.Timeout) std.Io.Timeout {
-    const own: std.Io.Clock.Timestamp = .fromNow(io, .{ .raw = aegis.units.clampSpan(r.options.exchange), .clock = .awake });
-    const end = aegis.units.clampTimeout(asked).toTimestamp(io) orelse return .{ .deadline = own };
-    const callers = end.toClock(io, .awake);
-    return .{ .deadline = if (callers.compare(.lt, own)) callers else own };
+    const callers = aegis.units.clampTimeout(asked).toDeadline(io);
+    const exchange = r.options.exchange orelse return callers;
+    const own: std.Io.Clock.Timestamp = .fromNow(io, .{ .raw = aegis.units.clampSpan(exchange), .clock = .awake });
+    const end = callers.toTimestamp(io) orelse return .{ .deadline = own };
+    const sooner = end.toClock(io, .awake);
+    return .{ .deadline = if (sooner.compare(.lt, own)) sooner else own };
 }
 
 /// Whether the store still holds `refresh_token` under `key`.

@@ -1726,3 +1726,39 @@ test "a key set's fetch is bounded unless told otherwise: refused where no timeo
     try leaseOnce(&keys, io, &http);
     try expect.equal(@as(u32, 1), p.jwks_fetches);
 }
+
+test "a renewal is bounded unless told otherwise: refused where no timeout can be kept, and run there without one" {
+    const gpa = testing.allocator;
+    var p: Provider = undefined;
+    try p.start(testing.io);
+    defer p.stop(testing.io);
+    var serial: Serial = .init(testing.io, 0);
+    const io = serial.io();
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var server = try oauth.discover(gpa, io, &http, p.base, .{});
+    defer server.deinit();
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    const key = "https://rs.example/mcp";
+    var old = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "old", .refresh_token = "rt1", .expires_at = 0 });
+    defer old.deinit();
+    try memory.store.save(io, key, &old);
+    {
+        var refresher: oauth.Refresher = .init(gpa, &memory.store, .{});
+        defer refresher.deinit();
+        try expect.failure(error.ConcurrencyUnavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{}));
+    }
+    var refresher: oauth.Refresher = .init(gpa, &memory.store, .{ .exchange = null });
+    defer refresher.deinit();
+    // The caller's own timeout is one the Io cannot keep either.
+    const timeout: Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } };
+    try expect.failure(error.ConcurrencyUnavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{ .token = .{ .fetch = .{ .timeout = timeout } } }));
+    // The server takes "rt1" once: neither refusal sent it.
+    var set = (try refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{})).?;
+    defer set.deinit();
+    try testing.expectEqualStrings("at2", set.access_token);
+    var kept = (try memory.store.load(gpa, io, key)).?;
+    defer kept.deinit();
+    try testing.expectEqualStrings("rt2", kept.refresh_token.?);
+}

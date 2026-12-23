@@ -167,6 +167,8 @@ refresh token once, and a dead server costs them one `exchange` (30 s). A task c
 sends the refresh token ends at once and passes the turn to one that waits. A refresh token sent
 is spent, and the answer alone holds the next one: from the request until the answer is in the
 store a cancel waits, for `exchange` and the store's own time at most, and the set is returned.
+An `Io` with no task to spare can keep no timeout: there `exchange` is null, and a cancel waits for
+as long as the server takes.
 When `exchange` ends a renewal nobody knows whether the server took the token: the call is
 `TimedOut` and the store keeps what it had, which the next call sends again. Refused
 `invalid_grant`, it reads the store again before it forgets, for another refresher on the same

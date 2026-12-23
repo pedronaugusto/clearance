@@ -290,11 +290,13 @@ test "a server that never answers costs one exchange, or the caller's shorter ti
     const gpa = testing.allocator;
     const io = testing.io;
     // In seconds: what the caller asks, and when the renewal ends.
-    const cases = [_]struct { asked: ?i64, canceled: bool, ends: i64 }{
+    const cases = [_]struct { exchange: ?i64 = 20, asked: ?i64, canceled: bool, ends: i64 }{
         .{ .asked = null, .canceled = false, .ends = 20 },
         .{ .asked = null, .canceled = true, .ends = 20 },
         .{ .asked = 5, .canceled = true, .ends = 5 },
         .{ .asked = 60, .canceled = false, .ends = 20 },
+        // With no limit of the refresher's own, the caller's stands alone.
+        .{ .exchange = null, .asked = 60, .canceled = true, .ends = 60 },
     };
     for (cases) |case| {
         var e: Endpoint = undefined;
@@ -308,7 +310,7 @@ test "a server that never answers costs one exchange, or the caller's shorter ti
         var memory: oauth.store.Memory = .init(gpa);
         defer memory.deinit();
         try keep(&memory.store, timed, 10, "app");
-        var refresher: oauth.Refresher = .init(gpa, &memory.store, .{ .exchange = .fromSeconds(20) });
+        var refresher: oauth.Refresher = .init(gpa, &memory.store, .{ .exchange = if (case.exchange) |seconds| .fromSeconds(seconds) else null });
         defer refresher.deinit();
 
         var answer: Answer = .{};
