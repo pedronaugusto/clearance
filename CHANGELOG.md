@@ -48,6 +48,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An error body with a long escaped string is read: over about a kilobyte its error was lost, and `oauth.Refresher` kept a set whose refresh token the server had refused.
 - An `oauth.RemoteKeySet` whose `max_lifetime` is under `min_lifetime` keeps its set for `max_lifetime`: with `.max_lifetime = .fromSeconds(60)` alone, the first fetch panicked.
 - `oauth.Refresher` leaves an expired set with no refresh token in the store, where it forgot it: a sign-in that saved a new set between the read and the forgetting lost it.
+- An Ed25519 JWK whose point is of small order, or outside the prime-order subgroup, is `Skip.invalid`: `jwk` checks the key as cloak checks a certificate's.
 
 ## [0.6.1] - 2026-12-22
 

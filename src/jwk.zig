@@ -461,7 +461,8 @@ fn read(arena: std.mem.Allocator, w: Wire, options: Reading, secrets: *Secrets, 
         if (x.len != 32) return skip(why, .invalid);
         // Every 32 bytes are an X25519 key (RFC 7748 §5); an agreement
         // refuses the ones of small order.
-        if (curve == .ed25519) _ = std.crypto.sign.Ed25519.PublicKey.fromBytes(x[0..32].*) catch return skip(why, .invalid);
+        // An Ed25519 key passes cloak's checks: a canonical point of the prime-order subgroup.
+        if (curve == .ed25519) cloak.certificates.certificate.Algorithm.checkEd25519(x[0..32]) catch return skip(why, .invalid);
         key.material = .{ .okp = .{ .curve = curve, .x = x } };
     } else if (std.mem.eql(u8, w.kty, "AKP")) {
         if (!signatures) return skip(why, .unsupported);

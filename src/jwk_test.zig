@@ -52,6 +52,21 @@ test "RFC 7520 3.1: a P-521 key is read, its 66-byte coordinates one SEC 1 point
     try expect.equal(@as(u8, 0x04), ec.point[0]);
 }
 
+test "an Ed25519 key of small order is no key" {
+    // y = 0, a point of order 4; y = 1, the identity.
+    const doc =
+        \\{"keys":[
+        \\ {"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"},
+        \\ {"kty":"OKP","crv":"Ed25519","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+        \\ {"kty":"OKP","crv":"Ed25519","x":"AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+        \\]}
+    ;
+    var set = try jwk.KeySet.parse(gpa, doc, .{});
+    defer set.deinit();
+    try expect.equal(@as(usize, 1), set.keys.len);
+    try expect.equal(@as(u16, 2), set.skipped.get(.invalid));
+}
+
 test "a set keeps the keys it can use and counts the rest by reason" {
     const doc =
         \\{"keys":[
