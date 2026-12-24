@@ -103,16 +103,16 @@ pub const ResourceDiscovery = enum {
     root,
 };
 
-/// Writes the metadata URL of the resource `resource_text` at `where`. The
-/// query, which RFC 9728 §3.1 keeps after the path, is kept.
+/// Writes the metadata URL of the resource `resource_text` at `where`: its
+/// path and query follow the inserted name as they are (RFC 9728 §3.1), a
+/// path that is only `/` left out.
 pub fn writeResourceDiscovery(w: *std.Io.Writer, resource_text: []const u8, where: ResourceDiscovery) (Error || std.Io.Writer.Error)!void {
     const u = try endpoint(resource_text);
     try w.writeAll(origin(resource_text, u));
     try w.writeAll("/.well-known/oauth-protected-resource");
     if (where == .inserted) {
-        const query_at = std.mem.findScalar(u8, u.target, '?') orelse u.target.len;
-        try w.writeAll(std.mem.trimEnd(u8, u.target[0..query_at], "/"));
-        try w.writeAll(u.target[query_at..]);
+        const bare = std.mem.eql(u8, u.target, "/") or std.mem.startsWith(u8, u.target, "/?");
+        try w.writeAll(if (bare) u.target[1..] else u.target);
     }
 }
 
@@ -205,9 +205,20 @@ test "metadata locations insert the well-known name before an issuer's path, or 
 
 test "resource metadata locations, inserted and at the root" {
     var buffer: [256]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buffer);
-    try writeResourceDiscovery(&w, "https://rs.example/mcp?v=1", .inserted);
-    try std.testing.expectEqualStrings("https://rs.example/.well-known/oauth-protected-resource/mcp?v=1", w.buffered());
+    var w: std.Io.Writer = undefined;
+    const inserted = [_]struct { []const u8, []const u8 }{
+        .{ "https://rs.example/mcp?v=1", "https://rs.example/.well-known/oauth-protected-resource/mcp?v=1" },
+        .{ "https://rs.example/mcp/", "https://rs.example/.well-known/oauth-protected-resource/mcp/" },
+        .{ "https://rs.example/mcp/?v=1", "https://rs.example/.well-known/oauth-protected-resource/mcp/?v=1" },
+        .{ "https://rs.example", "https://rs.example/.well-known/oauth-protected-resource" },
+        .{ "https://rs.example/", "https://rs.example/.well-known/oauth-protected-resource" },
+        .{ "https://rs.example/?v=1", "https://rs.example/.well-known/oauth-protected-resource?v=1" },
+    };
+    for (inserted) |case| {
+        w = .fixed(&buffer);
+        try writeResourceDiscovery(&w, case[0], .inserted);
+        try std.testing.expectEqualStrings(case[1], w.buffered());
+    }
     w = .fixed(&buffer);
     try writeResourceDiscovery(&w, "https://rs.example/mcp", .root);
     try std.testing.expectEqualStrings("https://rs.example/.well-known/oauth-protected-resource", w.buffered());

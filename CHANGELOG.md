@@ -40,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.requestIdJag` and `oauth.id_jag.readIssued` forgive an `nbf` in the future the clock skew they forgive an `iat`, `ReadOptions.leeway`: an identity provider that writes `nbf` as its own time was `NotYetValid` whenever its clock was a second ahead. That leeway is at most five minutes, as everywhere.
 - `dpop.verifyProof` names the check that refused a proof whose header it could not take (`Check.shape`, `size`, `header`, `critical`, `algorithm_not_allowed`): `Diagnostics.check` was `none`.
 - `jws.Signer.fromJwk` refuses a private JWK read for encryption with `InvalidKey`, as `jwe.DecryptionKey.fromJwk` refuses one read for signatures.
+- The metadata of a resource whose path ends in `/` is asked for at its own URL, with that slash (RFC 9728 section 3.1): `oauth.discoverResource` dropped it, and `https://rs.example/mcp/` was asked for as `https://rs.example/mcp`.
 
 ## [0.6.1] - 2026-12-22
 
