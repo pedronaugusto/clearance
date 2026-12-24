@@ -169,8 +169,7 @@ pub const ReadOptions = struct {
 pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, options: ReadOptions) ReadError!Response {
     if (options.max_bytes.compare(.fromRaw(body.len)) == .lt) return error.TooLarge;
     if (status < 200 or status > 299) {
-        var scratch: [1024]u8 = undefined;
-        if (body.len <= 4096) if (errors.readJson(body, &scratch)) |e| return .{ .refused = e };
+        if (errors.readJson(body)) |e| return .{ .refused = e };
         return error.UnexpectedStatus;
     }
     // The body is copied into wiped memory and parsed there, so every string,

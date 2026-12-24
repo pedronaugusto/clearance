@@ -324,8 +324,7 @@ const Wire = struct {
 pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, options: ReadOptions) ReadError!Response {
     if (options.max_bytes.compare(.fromRaw(body.len)) == .lt) return error.TooLarge;
     if (status < 200 or status > 299) {
-        var scratch: [1024]u8 = undefined;
-        if (body.len <= 4096) if (errors.readJson(body, &scratch)) |e| return .{ .refused = e };
+        if (errors.readJson(body)) |e| return .{ .refused = e };
         return error.UnexpectedStatus;
     }
     var scratch: Scratch = undefined;
@@ -400,6 +399,13 @@ test "a token response is read into a set: expiry from now, Bearer in any case, 
     try testing.expectEqualStrings("old", refreshed.tokens.refresh_token.?);
     try testing.expectEqualStrings("a", refreshed.tokens.scope.?);
     try expect.equal(@as(?i64, null), refreshed.tokens.expires_at);
+}
+
+test "a refusal with a long description is still a refusal" {
+    const line: [1100]u8 = @splat('a');
+    const body = "{\"error\":\"invalid_grant\",\"error_description\":\"" ++ line ++ "\\n\"}";
+    const r = try readResponse(std.testing.allocator, 400, body, .{ .now = .{ .nanoseconds = 0 }, .client_id = "c" });
+    try expect.equal(errors.Code.invalid_grant, r.refused.code);
 }
 
 test "a token response that is not one is refused" {

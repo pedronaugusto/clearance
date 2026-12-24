@@ -140,9 +140,7 @@ fn postProved(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, endpoint
 
 /// Whether an error body is `use_dpop_nonce`.
 fn isNonceError(body: []const u8) bool {
-    if (body.len > 4096) return false;
-    var scratch: [1024]u8 = undefined;
-    const e = errors.readJson(body, &scratch) orelse return false;
+    const e = errors.readJson(body) orelse return false;
     return e.code == .use_dpop_nonce;
 }
 

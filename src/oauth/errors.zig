@@ -100,20 +100,41 @@ pub const ErrorResponse = struct {
     }
 };
 
-const Wire = struct {
-    @"error": []const u8,
-    error_description: ?[]const u8 = null,
-    error_uri: ?[]const u8 = null,
-};
+/// The longest error body `readJson` reads, in bytes.
+pub const max_body = 4096;
 
 /// The JSON error body of a token, registration or introspection endpoint
-/// (RFC 6749 §5.2), or null when the body is not one: an `error` string is
-/// what makes it one. `scratch` holds what unescaping takes; a body longer
-/// than it is refused.
-pub fn readJson(body: []const u8, scratch: []u8) ?ErrorResponse {
-    var fixed: std.heap.FixedBufferAllocator = .init(scratch);
-    const wire = strand.json.parseLeaky(Wire, fixed.allocator(), body, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 8 } }) catch return null;
-    return fromParts(wire.@"error", wire.error_description, wire.error_uri);
+/// (RFC 6749 §5.2), or null when the body is not one, or is longer than
+/// `max_body`: an `error` string is what makes it one. Any other member is
+/// passed over, whatever its length.
+pub fn readJson(body: []const u8) ?ErrorResponse {
+    if (body.len > max_body) return null;
+    var e: ErrorResponse = .{ .code = .other };
+    var seen: [3]bool = @splat(false);
+    var members: strand.json.Members = undefined;
+    members.init(body, .{ .limits = .{ .depth = 8 } });
+    while (members.next() catch return null) |m| {
+        const at = m.which(&.{ "error", "error_description", "error_uri" }) orelse continue;
+        if (seen[at]) return null;
+        seen[at] = true;
+        // A string of the body, unescaped, is no longer than the body.
+        var room: [max_body]u8 = undefined;
+        var fixed: std.heap.FixedBufferAllocator = .init(&room);
+        const text = (strand.json.parseLeaky(?[]const u8, fixed.allocator(), m.value, .{}) catch return null) orelse {
+            if (at == 0) return null;
+            continue;
+        };
+        switch (at) {
+            0 => {
+                e.code = .parse(text);
+                e.name.set(text);
+            },
+            1 => e.description.set(text),
+            else => e.uri.set(text),
+        }
+    }
+    _ = members.finish() catch return null;
+    return if (seen[0] and e.name.len != 0) e else null;
 }
 
 /// An error response from its three parts, as read.
@@ -127,16 +148,35 @@ pub fn fromParts(name: []const u8, description: ?[]const u8, uri: ?[]const u8) ?
     };
 }
 
+test "an error body is read whatever its strings and other members take" {
+    const line: [1100]u8 = @splat('a');
+    const long = readJson("{\"error_description\":\"" ++ line ++ "\\n\",\"error\":\"invalid_grant\",\"note\":\"" ++ line ++ "\\n\"}").?;
+    try expect.equal(Code.invalid_grant, long.code);
+    try std.testing.expect(long.description.cut);
+    const plain = readJson("{\"error\":\"invalid_scope\",\"error_description\":null,\"error_uri\":\"https://as.example/e\"}").?;
+    try std.testing.expectEqualStrings("", plain.description.slice());
+    try std.testing.expectEqualStrings("https://as.example/e", plain.uri.slice());
+    for ([_][]const u8{
+        "",
+        "[]",
+        "{\"error\":\"a\"} x",
+        "{\"error\":null}",
+        "{\"error\":7}",
+        "{\"error\":\"a\",\"error\":\"b\"}",
+        "{\"error\":\"a\",\"error_description\":{}}",
+        "{\"error\":\"a\",\"x\":\"" ++ @as([max_body]u8, @splat('a')) ++ "\"}",
+    }) |text| try expect.equal(@as(?ErrorResponse, null), readJson(text));
+}
+
 test "an error body is read whole, its code named or kept as written" {
-    var scratch: [512]u8 = undefined;
-    const e = readJson("{\"error\":\"invalid_grant\",\"error_description\":\"code \\\"used\\\"\",\"x\":1}", &scratch).?;
+    const e = readJson("{\"error\":\"invalid_grant\",\"error_description\":\"code \\\"used\\\"\",\"x\":1}").?;
     try expect.equal(Code.invalid_grant, e.code);
     try std.testing.expectEqualStrings("code \"used\"", e.description.slice());
-    const other = readJson("{\"error\":\"quota_exceeded\"}", &scratch).?;
+    const other = readJson("{\"error\":\"quota_exceeded\"}").?;
     try expect.equal(Code.other, other.code);
     try std.testing.expectEqualStrings("quota_exceeded", other.name.slice());
-    try expect.equal(@as(?ErrorResponse, null), readJson("{\"access_token\":\"x\"}", &scratch));
-    try expect.equal(@as(?ErrorResponse, null), readJson("{\"error\":\"\"}", &scratch));
+    try expect.equal(@as(?ErrorResponse, null), readJson("{\"access_token\":\"x\"}"));
+    try expect.equal(@as(?ErrorResponse, null), readJson("{\"error\":\"\"}"));
     const long: [300]u8 = @splat('a');
     const cut = fromParts("x", &long, null).?;
     try std.testing.expect(cut.description.cut);

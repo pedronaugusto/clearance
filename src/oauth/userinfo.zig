@@ -145,8 +145,7 @@ fn refusal(comptime Claims: type, arena: std.mem.Allocator, status: u16, challen
     if (said) |c| if (c.@"error") |code| if (code != .other) {
         return .{ .refused = .{ .code = code, .name = .init(@tagName(code)), .description = .init(c.error_description orelse "") } };
     };
-    var scratch: [1024]u8 = undefined;
-    if (body.len <= 4096) if (errors.readJson(body, &scratch)) |e| return .{ .refused = e };
+    if (errors.readJson(body)) |e| return .{ .refused = e };
     return error.UnexpectedStatus;
 }
 
