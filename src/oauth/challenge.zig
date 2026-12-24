@@ -59,20 +59,25 @@ pub fn readScheme(arena: std.mem.Allocator, values: []const []const u8, scheme: 
         const challenges = try wire.auth.parse(arena, value);
         for (challenges) |c| {
             if (!std.ascii.eqlIgnoreCase(c.name, scheme.name())) continue;
-            var b: Bearer = .{
+            // An unquoted value is a slice of the header's own text, which
+            // lives no longer than its response.
+            return .{
                 .scheme = scheme,
-                .realm = c.param("realm"),
-                .error_description = c.param("error_description"),
-                .error_uri = c.param("error_uri"),
-                .scope = c.param("scope"),
-                .resource_metadata = c.param("resource_metadata"),
-                .algs = c.param("algs"),
+                .@"error" = if (c.param("error")) |name| errors.Code.parse(name) else null,
+                .realm = try kept(arena, c.param("realm")),
+                .error_description = try kept(arena, c.param("error_description")),
+                .error_uri = try kept(arena, c.param("error_uri")),
+                .scope = try kept(arena, c.param("scope")),
+                .resource_metadata = try kept(arena, c.param("resource_metadata")),
+                .algs = try kept(arena, c.param("algs")),
             };
-            if (c.param("error")) |name| b.@"error" = errors.Code.parse(name);
-            return b;
         }
     }
     return null;
+}
+
+fn kept(arena: std.mem.Allocator, value: ?[]const u8) std.mem.Allocator.Error!?[]const u8 {
+    return try arena.dupe(u8, value orelse return null);
 }
 
 pub const WriteError = std.Io.Writer.Error || error{
@@ -161,6 +166,21 @@ test "a Bearer challenge is read among others, its error and metadata kept" {
     const dpop = (try readScheme(arena.allocator(), &.{"Bearer, DPoP error=\"use_dpop_nonce\", algs=\"ES256\""}, .dpop)).?;
     try expect.equal(errors.Code.use_dpop_nonce, dpop.@"error".?);
     try testing.expectEqualStrings("ES256", dpop.algs.?);
+}
+
+test "a challenge read outlives the header it came in" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const header = try testing.allocator.dupe(u8, "Bearer error=insufficient_scope, scope=admin, realm=api, resource_metadata=\"https://rs.example/m\"");
+    const b = read: {
+        defer testing.allocator.free(header);
+        defer @memset(header, '#');
+        break :read (try read(arena.allocator(), &.{header})).?;
+    };
+    try expect.equal(errors.Code.insufficient_scope, b.@"error".?);
+    try testing.expectEqualStrings("admin", b.scope.?);
+    try testing.expectEqualStrings("api", b.realm.?);
+    try testing.expectEqualStrings("https://rs.example/m", b.resource_metadata.?);
 }
 
 test "a challenge is written quoted, and refuses what it cannot quote" {

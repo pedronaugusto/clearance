@@ -34,6 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.register`, `oauth.registration.writeRequest` and `writeDocument` write a `jwks` whose objects hold more than 128 names, where it was `InvalidMetadata`.
 - `jws.sign` and `jws.signJson` check a raw header member to its end whatever its width: one whose objects hold more than 128 names was written unchecked past that, so a text that is not one JSON value could be signed as part of the header. It is `InvalidHeader`.
 - An unprotected header of a JWS or a JWE is one JSON object of at most 64 members, whose names may be of any length: a name of more than 64 bytes was `InvalidHeader`, and a header of many members was read again for each of them. `jws.signJson` refuses with `InvalidHeader` one that has text after its object or a name twice, which was written into the document as given.
+- `oauth.challenge.read` and `readScheme` copy every value into the arena, as documented: one written without quotes (`scope=admin`) was a slice of the header, dangling once the response was gone.
 
 ## [0.6.1] - 2026-12-22
 
