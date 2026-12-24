@@ -179,6 +179,18 @@ test "Wycheproof's private P-256 JWK signs ES256, and the token verifies with it
     try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&private, .es384));
 }
 
+test "a private JWK read for encryption is no signer" {
+    // Wycheproof's key with no `alg` to say what it is for: only what it is read for does.
+    const text = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"04N0xi21hshyvBp7I167sbE_bXqyqkAPfefdklMO7wY\",\"y\":\"UI8exy-C06a7DUnjIdENkxeFtHM4-l_41LqEw9nVgmw\",\"d\":\"yy49oPcINGK2ps0LmtxpB6UTEOiITghHBif6wDqmJ3c\"}";
+    var decrypts = try jwk.PrivateKey.parse(gpa, text, .{ .purpose = .encryption });
+    defer decrypts.deinit();
+    try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&decrypts, null));
+    try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&decrypts, .es256));
+    var signs = try jwk.PrivateKey.parse(gpa, text, .{});
+    defer signs.deinit();
+    try expect.equal(Algorithm.es256, (try jws.Signer.fromJwk(&signs, null)).algorithm());
+}
+
 test "a private JWK is refused for what it is, each by its error" {
     const cases = [_]struct { jwk.PrivateError, []const u8 }{
         .{ error.NotPrivate, ed_public },

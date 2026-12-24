@@ -39,6 +39,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A refusal is read from the DPoP challenge when the Bearer one names no error, as a resource answers a DPoP-bound token (RFC 9449 section 7.1): `oauth.userinfo` answered `UnexpectedStatus` for an expired one, and `oauth.bearerChallenge` lost the scope a step-up asks for.
 - `oauth.requestIdJag` and `oauth.id_jag.readIssued` forgive an `nbf` in the future the clock skew they forgive an `iat`, `ReadOptions.leeway`: an identity provider that writes `nbf` as its own time was `NotYetValid` whenever its clock was a second ahead. That leeway is at most five minutes, as everywhere.
 - `dpop.verifyProof` names the check that refused a proof whose header it could not take (`Check.shape`, `size`, `header`, `critical`, `algorithm_not_allowed`): `Diagnostics.check` was `none`.
+- `jws.Signer.fromJwk` refuses a private JWK read for encryption with `InvalidKey`, as `jwe.DecryptionKey.fromJwk` refuses one read for signatures.
 
 ## [0.6.1] - 2026-12-22
 

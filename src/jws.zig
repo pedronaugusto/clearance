@@ -676,8 +676,9 @@ pub const Signer = union(enum) {
 
     /// A private JWK signing with `alg`, or, when null, the algorithm its
     /// `alg` member names or its curve implies (ES256, ES384, ES512, EdDSA; an RSA
-    /// key names none; an AKP key always names its own). The signer borrows
-    /// `private.key`.
+    /// key names none; an AKP key always names its own). `InvalidKey` for a
+    /// key read for encryption, or that does not sign with `alg`. The signer
+    /// borrows `private.key`.
     pub fn fromJwk(private: *const jwk.PrivateKey, alg: ?Algorithm) error{InvalidKey}!Signer {
         const chosen = alg orelse private.public.alg orelse switch (private.public.material) {
             .ec => |ec| switch (ec.curve) {
@@ -689,7 +690,7 @@ pub const Signer = union(enum) {
             .akp => |akp| Algorithm.ofMlDsa(akp.level),
             .rsa, .hmac => return error.InvalidKey,
         };
-        if (!private.public.fits(chosen)) return error.InvalidKey;
+        if (!private.public.sign or !private.public.fits(chosen)) return error.InvalidKey;
         return .{ .private = .{ .alg = chosen, .key = private.key } };
     }
 };
