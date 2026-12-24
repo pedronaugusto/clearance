@@ -46,6 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The metadata of a resource whose path ends in `/` is asked for at its own URL, with that slash (RFC 9728 section 3.1): `oauth.discoverResource` dropped it, and `https://rs.example/mcp/` was asked for as `https://rs.example/mcp`.
 - A request object carries every `resource`, one given in `oauth.AuthorizationFlow.Begin.extra` or `oauth.ExchangeOptions.extra` among them: that one was left out of the object while a request without one sent it.
 - An error body with a long escaped string is read: over about a kilobyte its error was lost, and `oauth.Refresher` kept a set whose refresh token the server had refused.
+- An `oauth.RemoteKeySet` whose `max_lifetime` is under `min_lifetime` keeps its set for `max_lifetime`: with `.max_lifetime = .fromSeconds(60)` alone, the first fetch panicked.
 
 ## [0.6.1] - 2026-12-22
 

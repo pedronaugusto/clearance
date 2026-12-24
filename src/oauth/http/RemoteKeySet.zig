@@ -35,7 +35,8 @@ pub const Options = struct {
     lifetime: std.Io.Duration = .fromSeconds(60 * 60),
     /// What the answer's lifetime is clamped to: a set is kept at least
     /// `min_lifetime` (a `no-store` key server is not asked per token) and at
-    /// most `max_lifetime` (a rotation is seen within it).
+    /// most `max_lifetime` (a rotation is seen within it), which holds where
+    /// the two cross.
     min_lifetime: std.Io.Duration = .fromSeconds(5 * 60),
     max_lifetime: std.Io.Duration = .fromSeconds(24 * 60 * 60),
     /// The least time between two fetches: what an unknown `kid`, or a
@@ -227,11 +228,10 @@ fn fetchSet(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, now: time.Uptime
     if (answer.status < 200 or answer.status > 299) return error.UnexpectedStatus;
     var set = try jwk.KeySet.parse(r.gpa, answer.body, r.options.keys);
     errdefer set.deinit();
-    const lifetime: i64 = std.math.clamp(
-        @as(i64, answer.fresh_for orelse time.wholeSeconds(r.options.lifetime, .down).raw()),
-        time.wholeSeconds(r.options.min_lifetime, .down).raw(),
-        time.wholeSeconds(r.options.max_lifetime, .down).raw(),
-    );
+    const given: i64 = answer.fresh_for orelse time.wholeSeconds(r.options.lifetime, .down).raw();
+    const least = time.wholeSeconds(r.options.min_lifetime, .down).raw();
+    const most = time.wholeSeconds(r.options.max_lifetime, .down).raw();
+    const lifetime = @min(@max(given, least), most);
     const fresh_until = now.saturatingAdd(.fromRaw(lifetime));
     const s = try r.gpa.create(Snapshot);
     s.* = .{

@@ -1268,6 +1268,23 @@ test "a key set whose every span is the longest there is fetches once and serves
     try expect.equal(@as(u32, 1), p.jwks_fetches);
 }
 
+test "a longest lifetime under the default shortest one holds" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var p: Provider = undefined;
+    try p.start(io);
+    defer p.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var buffer: [128]u8 = undefined;
+    // The provider's answer says ten minutes.
+    var keys = try oauth.RemoteKeySet.init(gpa, p.url(&buffer, "/jwks"), .{ .max_lifetime = .fromSeconds(60) });
+    defer keys.deinit();
+    var held = try keys.lease(io, &http, .current);
+    defer held.release();
+    try testing.expect(held.snapshot.fresh_until.compare(clearance.time.uptime(io).saturatingAdd(.fromRaw(60))) != .gt);
+}
+
 test "a failing key server: the set held is used through its grace, and none is refused" {
     const gpa = testing.allocator;
     const io = testing.io;
