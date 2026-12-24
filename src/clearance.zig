@@ -16,7 +16,7 @@ pub const ContentEncryption = @import("Algorithm.zig").ContentEncryption;
 pub const Key = @import("Key.zig");
 /// JSON Web Keys and key sets, and thumbprints.
 pub const jwk = @import("jwk.zig");
-/// JWS in the compact serialization: split, verified, signed.
+/// JWS in the compact and JSON serializations: read, verified, signed.
 pub const jws = @import("jws.zig");
 /// JWE, compact and JSON: decrypted under allowlists, encrypted to recipients.
 pub const jwe = @import("jwe.zig");

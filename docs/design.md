@@ -1,7 +1,7 @@
 # clearance: design
 
 OAuth 2.1 clients, resource servers and JOSE (JWS, JWE, JWK, JWT) for any Zig program, on
-cloak (crypto), uplink (HTTP), strand (JSON) and aegis (secrets, durations, sizes,
+cloak (crypto), uplink (HTTP), strand (JSON) and aegis (secrets, times, sizes,
 contracts). Not an authorization server.
 
 The bar: every flow and check the strongest rival offers in this scope (panva's
@@ -91,7 +91,8 @@ CVE-2024-21643 (`jku` trusted); RFC 8725 §3.10.
 **Claims.** Registered claims are checked by type before value: a present `exp`, `nbf` or
 `iat` that is not a NumericDate, or an `aud` that is neither a string nor an array of strings,
 refuses the token, never reads as absent. `exp` is required unless the caller says otherwise;
-`iss` and `aud` are checked when the options name them; leeway is a `std.Io.Duration`
+`iss` and `aud` are checked when the options name them, and a token with an audience is refused
+when they name none; leeway is a `std.Io.Duration`
 counted in whole seconds, 0 by default and at most 5 minutes. A part of a second is dropped
 from what accepts more when it is longer (a leeway, an age, a lifetime) and counts as a whole
 one in a refresh margin or a cooldown. Duplicate member names refuse the token (strand's strict
@@ -101,7 +102,8 @@ none). Answers jsonwebtoken CVE-2026-25537 and jwt-go CVE-2020-26160; RFC 8725 �
 **Untrusted sizes.** A compact token is split by counting its dots once, refusing a third,
 before anything is decoded or allocated. Every reader has a size bound (16 KiB a token, 16 KiB
 a DPoP proof, 64 KiB a JWE, 1 MiB a key set) and a JSON depth bound in strand's bounded parser;
-nothing recurses on input. Answers go-jose CVE-2025-27144, golang-jwt CVE-2025-30204, x/oauth2
+nothing recurses on input. An unprotected header has at most 64 members, each looked for once
+in the other headers. Answers go-jose CVE-2025-27144, golang-jwt CVE-2025-30204, x/oauth2
 CVE-2025-22868, authlib CVE-2025-61920 and Nimbus CVE-2025-53864.
 
 **Allocation.** Verifying a compact JWS allocates nothing: segments decode into the caller's
@@ -145,8 +147,8 @@ turns it off) while one task fetches the next and while its key server fails. A 
 within 10 s or has failed; an `Io` with no task to spare can keep no timeout, and there the caller
 asks for none. A rotation costs no refused token, and a flood of bad `kid`s is no flood of fetches.
 
-**Client authentication.** Chosen from what the server's metadata lists when the caller does
-not choose. `client_secret_basic` form-encodes id and secret before Basic (RFC 6749 §2.3.1, a
+**Client authentication.** The caller's `Credentials` name the method; `client_auth.choose` picks
+the first of those a client can do that the server's metadata lists. `client_secret_basic` form-encodes id and secret before Basic (RFC 6749 §2.3.1, a
 step several libraries skip). `private_key_jwt` signs with a key in memory or behind
 `jws.Signer.external` (a KMS or HSM signs the input clearance built, so the claims are right
 whoever holds the key), `aud` the issuer identifier. The TLS methods take the client's
@@ -236,7 +238,8 @@ must be a 201 or an error body.
 
 **UserInfo.** The subject is a required argument and `sub` must equal it byte for byte (OIDC
 Core §5.3.4: a substituted response otherwise passes). An `application/jwt` answer is verified
-as a JWT, decrypted first when encrypted; a 401's `WWW-Authenticate` is read into the error.
+as a JWT, decrypted first when encrypted; a refusal is read from the `WWW-Authenticate`
+challenge that names the error, Bearer or DPoP, else from the body.
 
 **JWS JSON and RFC 7797.** `jws.verifyJson` and `signJson`, flattened or general. `alg` must be
 protected (an unprotected `alg` is the substitution hole); protected and unprotected names are
@@ -267,7 +270,7 @@ encrypted to the server when it asks. A certificate-bound token's `cnf` is check
 request's client certificate.
 
 **Logout.** RP-Initiated: `logout.writeUrl`. Back-Channel: `logout.verifyToken` requires `typ`
-`logout+jwt` or none, `iss`, `aud`, `iat`, `exp`, `jti`, the back-channel event, `sub` or
+`logout+jwt`, `JWT` or none, `iss`, `aud`, `iat`, `exp`, `jti`, the back-channel event, `sub` or
 `sid`, and no `nonce` (it would let an ID token pass as a logout token), the `jti` recorded in
 `jwt.Replay`. Front-Channel: `iss` and `sid` read, `iss` checked.
 

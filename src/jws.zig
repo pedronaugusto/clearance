@@ -1,5 +1,5 @@
-//! JWS in the compact serialization (RFC 7515 §7.1): split, read, verified
-//! against keys the caller holds, and signed. Verifying allocates nothing: the
+//! JWS in the compact and JSON serializations (RFC 7515 §7.1, §7.2): read,
+//! verified against keys the caller holds, and signed. Verifying allocates nothing: the
 //! decoded parts and the header's values live in a scratch buffer the caller
 //! gives (`scratchLength`).
 const std = @import("std");

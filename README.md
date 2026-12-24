@@ -1,12 +1,13 @@
 # clearance
 
-clearance is JWT and JOSE (JWS, JWK) and OAuth 2.1 for Zig. Two modules:
+clearance is JWT and JOSE (JWS, JWE, JWK) and OAuth 2.1 for Zig. Two modules:
 
 - `clearance`: JSON Web Keys and key sets, JWS in the compact and JSON
-  serializations (unencoded and detached payloads too), signed and verified, JWTs whose claims are checked by type before value,
+  serializations (unencoded and detached payloads too), signed and verified, JWE's safe
+  subset, JWTs whose claims are checked by type before value,
   and four profiles: OpenID Connect ID tokens, JWT access tokens (RFC 9068),
   DPoP proofs (RFC 9449) and logout tokens (Back-Channel Logout 1.0).
-  On std, [cloak](https://github.com/pedronaugusto/cloak) (signatures),
+  On std, [cloak](https://github.com/pedronaugusto/cloak) (cryptography),
   [strand](https://github.com/pedronaugusto/strand) (JSON) and
   [aegis](https://github.com/pedronaugusto/aegis) (checked types) alone.
 - `clearance.oauth`: OAuth 2.1 clients on
@@ -34,8 +35,7 @@ uplink, which it speaks HTTP through, is fetched on that first ask, and never
 for a program that only checks tokens. The `uplink.Client` its calls take is
 `oauth.uplink.Client`. clearance has no build options.
 
-The package a project fetches is clearance's build files and Zig sources: 206 KB compressed,
-0.9 MiB unpacked. Its test data (the JOSE cookbook, RFC 9964's examples and Wycheproof's JOSE
+The package a project fetches is clearance's build files and Zig sources. Its test data (the JOSE cookbook, RFC 9964's examples and Wycheproof's JOSE
 files) stays in the repository under `testdata/`.
 
 ## Stability
@@ -155,10 +155,11 @@ user's token at an enterprise's identity provider for an ID-JAG, and
   dots once, refusing a third, before anything is decoded; its decoded parts
   and the header's values live in a scratch buffer the caller gives.
 - **Key sets keep what they can use.** Keys of a kind clearance does not
-  verify with (P-521, X25519, ...) and keys that do not check out are left out
+  verify with (Ed448, secp256k1, ...) and keys that do not check out are left out
   of a set and counted by reason, so a provider's set still serves.
-- **Critical extensions are refused.** clearance understands no header that
-  must be listed in `crit`.
+- **Critical extensions are refused.** The one header clearance understands of
+  those that must be listed in `crit` is a JWS's `b64` (RFC 7797), and only
+  for a caller that expects an unencoded payload.
 - **What was asked is what answered.** Authorization server metadata must
   name the issuer it was fetched for, byte for byte; protected resource
   metadata the resource asked for; every endpoint is HTTPS (HTTP to loopback
@@ -189,7 +190,7 @@ evidence.
 
 ## Scope
 
-In this release: JWS compact serialization with HS256/384/512, RS256/384/512,
+In this release: JWS in the compact and JSON serializations with HS256/384/512, RS256/384/512,
 PS256/384/512, ES256, ES384, ES512, EdDSA (Ed25519, under both its names) and
 ML-DSA-44/65/87 (RFC 9964); JWK and JWK sets (RSA, EC P-256, P-384 and P-521,
 OKP Ed25519, AKP ML-DSA, oct), and private JWKs read for signing (RSA with its
@@ -237,8 +238,8 @@ std has no AES-192, and nothing needs it).
 ## Built with
 
 cloak verifies and signs (ECDSA in the fixed-width form JOSE uses, RSA
-PKCS#1 v1.5 and PSS, Ed25519, ML-DSA), checks every RSA public key (the ROCA
-fingerprint among the checks) and makes a private key from a JWK's numbers; strand reads and writes JSON under limits;
+PKCS#1 v1.5 and PSS, Ed25519, ML-DSA), encrypts and decrypts JWE's content and
+keys, checks every public key (the ROCA fingerprint among an RSA one's checks) and makes a private key from a JWK's numbers; strand reads and writes JSON under limits;
 aegis wipes secrets and compares MACs in constant time; uplink's codecs
 parse URLs, challenges and `Cache-Control` and encode forms, and its client
 carries the flows;
@@ -248,8 +249,8 @@ properties; [preflight](https://github.com/pedronaugusto/preflight) gates it.
 ## Testing
 
 `bay test` runs the suite: the examples of RFC 7520 (the JOSE cookbook), 7638
-and 8037, Wycheproof's `json_web_signature`, `json_web_key` and
-`json_web_crypto` files, and properties over every parser of untrusted input
+and 8037, Wycheproof's `json_web_signature`, `json_web_key`,
+`json_web_crypto` and `json_web_encryption` files, and properties over every parser of untrusted input
 (tokens, read verified or not, key sets, private keys, claims, metadata, token, exchange,
 ID-JAG, registration and introspection responses, callbacks, challenges), which `bay properties --fuzz` runs under Zig's
 fuzzer; and the flows end to end against an authorization server and an
