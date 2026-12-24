@@ -174,7 +174,8 @@ When `exchange` ends a renewal nobody knows whether the server took the token: t
 `TimedOut` and the store keeps what it had, which the next call sends again. Refused
 `invalid_grant`, it reads the store again before it forgets, for another refresher on the same
 store may have renewed the set. A set that names no client, or another, is used until it expires
-and never refreshed.
+and never refreshed. One that expired with no refresh token is left where it is, for a sign-in
+to save over.
 
 **Resource server.** `bearer.Verifier` reads `Authorization: Bearer` (never the query
 parameter, the form body only when asked), checks a JWT access token through a key set or

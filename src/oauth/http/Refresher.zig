@@ -125,10 +125,11 @@ pub fn deinit(r: *Refresher) void {
 /// caller's to `deinit`.
 ///
 /// Null when a sign-in is due: none are kept, or the kept ones are spent.
-/// Those are expired with no refresh token, or refused by the server as
-/// `invalid_grant`, and are forgotten; or expired and another client's, or
-/// no named client's, and are left for whoever they belong to. Until it
-/// expires, such a set is given as it is.
+/// Those refused by the server as `invalid_grant` are forgotten. Those that
+/// expired with no refresh token, or as another client's or no named
+/// client's, stay where they are: the sign-in saves over the first, and the
+/// others are left for whoever they belong to. Until it expires, such a set
+/// is given as it is.
 ///
 /// One task at a time renews a key, with the server, the client and the
 /// options it was called with. The others wait for it: they take the set it
@@ -179,11 +180,10 @@ fn look(r: *Refresher, io: std.Io, key: []const u8, client: Client, margin: std.
     errdefer set.deinit();
     const now = std.Io.Clock.real.now(io);
     if (!set.expiresWithin(now, margin)) return .{ .answer = set };
-    const own = set.belongsTo(client.id);
-    if (own and set.refresh_token != null) return .{ .due = set };
+    if (set.belongsTo(client.id) and set.refresh_token != null) return .{ .due = set };
     // Still usable for the margin's rest; spent once past its expiry.
     if (!set.expiresWithin(now, .zero)) return .{ .answer = set };
-    if (own) try r.tokens.forget(io, key);
+    // Not forgotten: a sign-in may have saved a new set since this one was read.
     set.deinit();
     return .{ .answer = null };
 }

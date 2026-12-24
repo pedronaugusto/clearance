@@ -47,6 +47,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A request object carries every `resource`, one given in `oauth.AuthorizationFlow.Begin.extra` or `oauth.ExchangeOptions.extra` among them: that one was left out of the object while a request without one sent it.
 - An error body with a long escaped string is read: over about a kilobyte its error was lost, and `oauth.Refresher` kept a set whose refresh token the server had refused.
 - An `oauth.RemoteKeySet` whose `max_lifetime` is under `min_lifetime` keeps its set for `max_lifetime`: with `.max_lifetime = .fromSeconds(60)` alone, the first fetch panicked.
+- `oauth.Refresher` leaves an expired set with no refresh token in the store, where it forgot it: a sign-in that saved a new set between the read and the forgetting lost it.
 
 ## [0.6.1] - 2026-12-22
 

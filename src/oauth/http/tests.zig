@@ -1066,6 +1066,34 @@ const Contended = struct {
     }
 };
 
+test "a sign-in saved while an expired set is read is kept" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    const key = "https://rs.example/mcp";
+    const now_s = @divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s);
+    {
+        var set = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "old", .expires_at = @intCast(now_s - 1) });
+        defer set.deinit();
+        try memory.store.save(io, key, &set);
+    }
+    var signed_in = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "new", .expires_at = @intCast(now_s + 3600) });
+    defer signed_in.deinit();
+    // Saved by another task right after the one read `fresh` makes.
+    var contended: Contended = .{ .memory = &memory, .other = &signed_in, .reads = 1 };
+    var refresher: oauth.Refresher = .init(gpa, &contended.store, .{});
+    defer refresher.deinit();
+    // The set read has no refresh token: nothing is asked of the server.
+    const nobody: oauth.metadata.AuthorizationServer = .{ .issuer = "https://as.example" };
+    try expect.equal(@as(?oauth.TokenSet, null), try refresher.fresh(io, &http, key, &nobody, .{ .id = "app" }, .{}));
+    var kept = (try refresher.fresh(io, &http, key, &nobody, .{ .id = "app" }, .{})).?;
+    defer kept.deinit();
+    try testing.expectEqualStrings("new", kept.access_token);
+}
+
 test "tokens another refresher renewed first are used and kept" {
     const gpa = testing.allocator;
     const io = testing.io;
