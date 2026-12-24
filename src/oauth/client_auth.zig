@@ -125,9 +125,6 @@ pub const Error = error{
     /// The signer could not sign the assertion.
     SigningFailed,
     InvalidKey,
-    /// The system's secure random source failed while drawing an ephemeral
-    /// key (an encrypted request object's ECDH-ES).
-    EntropyUnavailable,
 } || std.mem.Allocator.Error || std.Io.Cancelable;
 
 /// The form request of `pairs` from `client`: its credentials added as its

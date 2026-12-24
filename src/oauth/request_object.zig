@@ -41,14 +41,17 @@ pub const Error = error{
     /// does not fit its algorithm.
     InvalidKey,
     SigningFailed,
+    /// A parameter, the issuer or the `kid` is not UTF-8, which JSON cannot
+    /// hold.
+    InvalidRequest,
     /// The system's secure random source failed while drawing the
     /// encryption's ephemeral key (ECDH-ES).
     EntropyUnavailable,
 } || std.mem.Allocator.Error || std.Io.Cancelable;
 
 /// Writes the request object of `request` for the server `issuer`: every
-/// authorization parameter as a claim (`resource` as an array when there
-/// are several, RFC 8707 §2.1; `max_age` as a number, and `claims`,
+/// authorization parameter as a claim (`resource`, those in `extra` too, as
+/// an array when there are several, RFC 8707 §2.1; `max_age` as a number, and `claims`,
 /// `authorization_details` and `registration` as the JSON they are, RFC 9101
 /// §4; any other as a string), with `iss` the client, `aud` the issuer,
 /// `iat`, `nbf`, `exp` and a fresh `jti` (RFC 9101 §4, §10.2). `io` draws
@@ -58,7 +61,12 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, issuer: []
     defer claims.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    writeClaims(arena.allocator(), &claims.writer, io, issuer, request, options.lifetime, now) catch return error.OutOfMemory;
+    writeClaims(arena.allocator(), &claims.writer, io, issuer, request, options.lifetime, now) catch |err| return switch (err) {
+        error.OutOfMemory, error.WriteFailed => error.OutOfMemory,
+        // strand refuses a string that is not UTF-8.
+        else => error.InvalidRequest,
+    };
+    if (options.kid) |kid| if (!std.unicode.utf8ValidateSlice(kid)) return error.InvalidRequest;
     const header: jws.SignHeader = .{ .typ = media_type, .kid = options.kid };
     const encryption = options.encryption orelse return sign(gpa, io, out, header, claims.written(), options.signer);
     var signed: std.Io.Writer.Allocating = .init(gpa);
@@ -92,28 +100,30 @@ fn writeClaims(arena: std.mem.Allocator, w: *std.Io.Writer, io: std.Io, issuer: 
     try string(w, issuer);
     try w.print(",\"iat\":{d},\"nbf\":{d},\"exp\":{d},\"jti\":", .{ made.raw(), made.raw(), end.raw() });
     try string(w, &jti);
+    var resources: usize = 0;
     var it: authorize.Params = .{ .request = request };
     while (it.next()) |pair| {
-        if (std.mem.eql(u8, pair.name, "resource")) continue;
+        if (std.mem.eql(u8, pair.name, "resource")) {
+            resources += 1;
+            continue;
+        }
         try w.writeByte(',');
         try string(w, pair.name);
         try w.writeByte(':');
         if (try asJson(arena, pair.name, pair.value)) |json| try w.writeAll(json) else try string(w, pair.value);
     }
-    switch (request.resources.len) {
-        0 => {},
-        1 => {
-            try w.writeAll(",\"resource\":");
-            try string(w, request.resources[0]);
-        },
-        else => {
-            try w.writeAll(",\"resource\":[");
-            for (request.resources, 0..) |r, i| {
-                if (i > 0) try w.writeByte(',');
-                try string(w, r);
-            }
-            try w.writeByte(']');
-        },
+    if (resources > 0) {
+        // Each its own parameter in a URL, one claim here.
+        try w.writeAll(if (resources == 1) ",\"resource\":" else ",\"resource\":[");
+        var first = true;
+        var again: authorize.Params = .{ .request = request };
+        while (again.next()) |pair| {
+            if (!std.mem.eql(u8, pair.name, "resource")) continue;
+            if (!first) try w.writeByte(',');
+            first = false;
+            try string(w, pair.value);
+        }
+        if (resources > 1) try w.writeByte(']');
     }
     try w.writeByte('}');
 }
@@ -234,6 +244,42 @@ test "a parameter that is a number or JSON is a claim of that type" {
     try testing.expectEqualStrings("0300", strings.claims.max_age);
     try testing.expectEqualStrings("{},\"iss\":\"x\"", strings.claims.claims);
     try testing.expectEqualStrings("{\"a\":", strings.claims.registration);
+}
+
+test "a resource among the extra parameters joins the resource claim" {
+    const gpa = testing.allocator;
+    const secret: [32]u8 = @splat(0x52);
+    const now: std.Io.Timestamp = .{ .nanoseconds = 1_700_000_000 * std.time.ns_per_s };
+    const options: Options = .{ .signer = .{ .hmac = .{ .alg = .hs256, .secret = &secret } } };
+    const validation: jwt.Validation = .{ .algorithms = &.{.hs256}, .audience = "https://server.example.com", .typ = media_type };
+    var scratch: [16384]u8 = undefined;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var request = test_request;
+    request.extra = &.{.{ .name = "resource", .value = "https://rs.example/c" }};
+    try write(gpa, testing.io, &out.writer, "https://server.example.com", request, options, now);
+    const three = try jwt.verify(struct { resource: []const []const u8 }, out.written(), &.{clearance.Key.hmac(&secret)}, validation, now, &scratch);
+    try expect.equal(@as(usize, 3), three.claims.resource.len);
+    try testing.expectEqualStrings("https://rs.example/c", three.claims.resource[2]);
+    out.clearRetainingCapacity();
+    request.resources = &.{};
+    try write(gpa, testing.io, &out.writer, "https://server.example.com", request, options, now);
+    const one = try jwt.verify(struct { resource: []const u8 }, out.written(), &.{clearance.Key.hmac(&secret)}, validation, now, &scratch);
+    try testing.expectEqualStrings("https://rs.example/c", one.claims.resource);
+}
+
+test "a parameter that is not UTF-8 is an invalid request" {
+    const gpa = testing.allocator;
+    const secret: [32]u8 = @splat(0x52);
+    const now: std.Io.Timestamp = .{ .nanoseconds = 1_700_000_000 * std.time.ns_per_s };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var options: Options = .{ .signer = .{ .hmac = .{ .alg = .hs256, .secret = &secret } } };
+    var request = test_request;
+    request.extra = &.{.{ .name = "login_hint", .value = "caf\xe9" }};
+    try expect.failure(error.InvalidRequest, write(gpa, testing.io, &out.writer, "https://server.example.com", request, options, now));
+    options.kid = "\xff";
+    try expect.failure(error.InvalidRequest, write(gpa, testing.io, &out.writer, "https://server.example.com", test_request, options, now));
 }
 
 test "an encrypted request object is the signed one inside a JWE to the server" {

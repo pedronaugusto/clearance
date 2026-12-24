@@ -18,6 +18,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.RemoteKeySet.Options.fetch` has a timeout of ten seconds. On an `Io` with no task to spare, which can keep no timeout, a fetch is refused with `ConcurrencyUnavailable`: write `.fetch = .{}` there, for a fetch that takes as long as the key server does.
 - `oauth.fresh` is `oauth.Refresher`: `.init(gpa, tokens, .{})` once for the store, then `refresher.fresh(io, http, key, server, client, options)` from any task. `oauth.FreshOptions.margin` is `oauth.Refresher.Options.margin`, a `std.Io.Duration`. `oauth.FreshError` gains `WrongClient` and `WaiterLimit`. A stored set that names no client, or another, is given until it expires and never refreshed: the answer is then null, and a sign-in is due.
 - The module `clearance.oauth` is made when a build asks for it: `@import("clearance").oauth(dependency) orelse return` in `build.zig`, in place of `dependency.module("clearance.oauth")`. A program that uses `clearance` alone fetches no uplink.
+- `oauth.request_object.Error` gains `InvalidRequest`, and with it `oauth.AuthorizationFlow.BeginError` and `PushError`: a parameter that is not UTF-8, which JSON cannot hold. It was `OutOfMemory`.
+- `oauth.client_auth.Error` has no `EntropyUnavailable`, which only a request object's encryption fails with: `oauth.AuthorizationFlow.PushError` and `BeginError` keep it, and no other call of `clearance.oauth` names it.
 
 ### Added
 
@@ -41,6 +43,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `dpop.verifyProof` names the check that refused a proof whose header it could not take (`Check.shape`, `size`, `header`, `critical`, `algorithm_not_allowed`): `Diagnostics.check` was `none`.
 - `jws.Signer.fromJwk` refuses a private JWK read for encryption with `InvalidKey`, as `jwe.DecryptionKey.fromJwk` refuses one read for signatures.
 - The metadata of a resource whose path ends in `/` is asked for at its own URL, with that slash (RFC 9728 section 3.1): `oauth.discoverResource` dropped it, and `https://rs.example/mcp/` was asked for as `https://rs.example/mcp`.
+- A request object carries every `resource`, one given in `oauth.AuthorizationFlow.Begin.extra` or `oauth.ExchangeOptions.extra` among them: that one was left out of the object while a request without one sent it.
 
 ## [0.6.1] - 2026-12-22
 

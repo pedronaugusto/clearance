@@ -101,7 +101,8 @@ fn send(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const
         grant: token.Grant,
         options: TokenOptions,
         issuer: []const u8,
-        fn build(b: @This(), g: std.mem.Allocator, i: std.Io, now: std.Io.Timestamp) client_auth.Error!client_auth.FormRequest {
+        const BuildError = client_auth.Error;
+        fn build(b: @This(), g: std.mem.Allocator, i: std.Io, now: std.Io.Timestamp) BuildError!client_auth.FormRequest {
             return token.request(g, i, b.client, b.grant, .{ .resources = b.options.resources, .extra = b.options.extra }, .{ .issuer = b.issuer, .now = now });
         }
     };
@@ -113,7 +114,7 @@ fn send(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const
 /// and a request it refused for want of one is made again, once, with it
 /// (RFC 9449 §8). Each attempt is built again: a client assertion's `jti`
 /// is spent by the first.
-fn postProved(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, endpoint: []const u8, options: TokenOptions, builder: anytype) (fetch.Error || client_auth.Error)!Sent {
+fn postProved(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, endpoint: []const u8, options: TokenOptions, builder: anytype) (fetch.Error || client_auth.Error || @TypeOf(builder).BuildError)!Sent {
     var attempt: u8 = 0;
     while (true) : (attempt += 1) {
         const now = std.Io.Clock.real.now(io);
@@ -311,7 +312,7 @@ pub const AuthorizationFlow = struct {
         refused: errors.ErrorResponse,
     };
 
-    pub const PushError = authorize.WriteError || fetch.Error || client_auth.Error || par.ReadError || error{
+    pub const PushError = authorize.WriteError || fetch.Error || client_auth.Error || request_object.Error || par.ReadError || error{
         NoAuthorizationEndpoint,
         PkceNotSupported,
         /// The metadata names no pushed authorization request endpoint.
@@ -342,19 +343,14 @@ pub const AuthorizationFlow = struct {
             ask: authorize.Request,
             issuer: []const u8,
             signing: ?request_object.Options,
+            const BuildError = client_auth.Error || request_object.Error;
             /// A request object is signed anew for each send: a retry with
             /// the server's DPoP nonce carries a fresh `jti`.
-            fn build(b: @This(), g: std.mem.Allocator, i: std.Io, now: std.Io.Timestamp) client_auth.Error!client_auth.FormRequest {
+            fn build(b: @This(), g: std.mem.Allocator, i: std.Io, now: std.Io.Timestamp) BuildError!client_auth.FormRequest {
                 const signing = b.signing orelse return par.request(g, i, b.client, b.ask, .{ .issuer = b.issuer, .now = now });
                 var object: std.Io.Writer.Allocating = .init(g);
                 defer object.deinit();
-                request_object.write(g, i, &object.writer, b.issuer, b.ask, signing, now) catch |err| return switch (err) {
-                    error.OutOfMemory => error.OutOfMemory,
-                    error.InvalidKey => error.InvalidKey,
-                    error.SigningFailed => error.SigningFailed,
-                    error.EntropyUnavailable => error.EntropyUnavailable,
-                    error.Canceled => error.Canceled,
-                };
+                try request_object.write(g, i, &object.writer, b.issuer, b.ask, signing, now);
                 return par.requestObject(g, i, b.client, object.written(), .{ .issuer = b.issuer, .now = now });
             }
         };
