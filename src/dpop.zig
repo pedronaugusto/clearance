@@ -182,7 +182,15 @@ pub fn verifyProof(io: std.Io, proof: []const u8, expected: Expected, now: std.I
     };
     verifyChecked(io, proof, expected, now, scratch, out, &diagnostics) catch |err| {
         if (diagnostics.check == .none) diagnostics.check = switch (err) {
-            error.InvalidKey => .key,
+            // Refused while the header was read, before `jws.verifyKey` that names its own.
+            error.Malformed => .shape,
+            error.TooLarge => .size,
+            error.InvalidHeader => .header,
+            error.UnsupportedCritical => .critical,
+            error.AlgorithmNotAllowed => .algorithm_not_allowed,
+            error.NoKey, error.InvalidKey => .key,
+            error.WeakKey => .key_strength,
+            error.InvalidSignature => .signature,
             error.WrongType => .type,
             error.InvalidClaims => .claims,
             error.MissingClaim => .required,
@@ -192,7 +200,8 @@ pub fn verifyProof(io: std.Io, proof: []const u8, expected: Expected, now: std.I
             error.UseNonce => .nonce,
             error.Replayed, error.ReplayFull => .replay,
             error.ScratchTooSmall => .scratch,
-            else => .none,
+            // Nothing refused it: the caller stopped waiting.
+            error.Canceled => .none,
         };
         return err;
     };
@@ -469,6 +478,34 @@ test "a proof whose header key is missing, secret, private or not its signer is 
     const hmac = PublicKey.hmac(&secret);
     out.clearRetainingCapacity();
     try expect.failure(error.InvalidKey, jwt.sign(gpa, testing.io, &out.writer, .{ .typ = media_type, .jwk = &hmac }, claims, signer));
+}
+
+test "a proof refused by its header names the check that refused it" {
+    const gpa = testing.allocator;
+    var critical: std.Io.Writer.Allocating = .init(gpa);
+    defer critical.deinit();
+    try base64url.encode(&critical.writer, "{\"alg\":\"EdDSA\",\"typ\":\"dpop+jwt\",\"exp\":1,\"crit\":[\"exp\"]}");
+    try critical.writer.writeAll(".e30.AAAA");
+    var empty: std.Io.Writer.Allocating = .init(gpa);
+    defer empty.deinit();
+    try base64url.encode(&empty.writer, "{\"alg\":\"EdDSA\",\"typ\":\"dpop+jwt\",\"crit\":[]}");
+    try empty.writer.writeAll(".e30.AAAA");
+    const long: [257]u8 = @splat('a');
+    const cases = [_]struct { []const u8, VerifyError, jws.Check }{
+        .{ "x", error.Malformed, .shape },
+        .{ "a.b", error.Malformed, .shape },
+        .{ &long, error.TooLarge, .size },
+        .{ critical.written(), error.UnsupportedCritical, .critical },
+        .{ empty.written(), error.InvalidHeader, .header },
+    };
+    var scratch: [4096]u8 = undefined;
+    var verified: Verified = undefined;
+    for (cases) |case| {
+        var diagnostics: jws.Diagnostics = .{};
+        const expected: Expected = .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://as.example/token", .max_bytes = .literal("256B"), .diagnostics = &diagnostics };
+        try expect.failure(case[1], verifyProof(testing.io, case[0], expected, test_now, &scratch, &verified));
+        try expect.equal(case[2], diagnostics.check);
+    }
 }
 
 test "htu compares as RFC 9449 §4.3 asks" {
