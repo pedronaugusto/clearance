@@ -266,6 +266,58 @@ test "headers RFC 7515 and 7797 forbid are refused, whatever the signature" {
     for (shapes) |text| try expect.failure(error.Malformed, jws.verifyJson(text, set.keys, .{ .algorithms = &.{.hs256} }, scratch));
 }
 
+/// An unprotected header of `count` members, none of them a name clearance reads.
+fn widthOf(count: usize, out: *std.Io.Writer.Allocating) !void {
+    try out.writer.writeByte('{');
+    for (0..count) |i| {
+        if (i != 0) try out.writer.writeByte(',');
+        try out.writer.print("\"m{d}\":0", .{i});
+    }
+    try out.writer.writeByte('}');
+}
+
+test "an unprotected member's name may be of any length and spelling; 64 members at most" {
+    var set = try jwk.KeySet.parse(gpa, a1_key, .{ .secrets = true });
+    defer set.deinit();
+    const secret = set.keys[0].material.hmac;
+    const scratch = try gpa.alloc(u8, 32768);
+    defer gpa.free(scratch);
+    const long = "https://schemas.example.com/2026/identity/claims/tenant-region-code/of-the-signer";
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    for ([_][]const u8{ "{\"" ++ long ++ "\":1}", "{\"n\\u006fte\":1}" }) |unprotected| {
+        out.clearRetainingCapacity();
+        try signedDocument("{\"alg\":\"HS256\"}", unprotected, "payload", &out, secret);
+        try testing.expectEqualStrings("payload", (try jws.verifyJson(out.written(), set.keys, .{ .algorithms = &.{.hs256} }, scratch)).payload);
+    }
+    // The same name protected, however either is spelled, is a name in both.
+    out.clearRetainingCapacity();
+    try signedDocument("{\"alg\":\"HS256\",\"" ++ long ++ "\":1}", "{\"" ++ long ++ "\":1}", "payload", &out, secret);
+    try expect.failure(error.InvalidHeader, jws.verifyJson(out.written(), set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+    out.clearRetainingCapacity();
+    try signedDocument("{\"alg\":\"HS256\",\"note\":1}", "{\"n\\u006fte\":1}", "payload", &out, secret);
+    try expect.failure(error.InvalidHeader, jws.verifyJson(out.written(), set.keys, .{ .algorithms = &.{.hs256} }, scratch));
+    for ([_]usize{ 64, 65 }) |count| {
+        var header: std.Io.Writer.Allocating = .init(gpa);
+        defer header.deinit();
+        try widthOf(count, &header);
+        out.clearRetainingCapacity();
+        try signedDocument("{\"alg\":\"HS256\"}", header.written(), "payload", &out, secret);
+        const verified = jws.verifyJson(out.written(), set.keys, .{ .algorithms = &.{.hs256} }, scratch);
+        if (count > 64) try expect.failure(error.InvalidHeader, verified) else _ = try verified;
+    }
+}
+
+test "an unprotected header that is not one JSON object, each name once, is not signed" {
+    const secret: [32]u8 = @splat(0x2a);
+    const signer: jws.Signer = .{ .hmac = .{ .alg = .hs256, .secret = &secret } };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    for ([_][]const u8{ "{\"kid\":\"a\"} x", "{\"kid\":\"a\"},\"signature\":\"AA\"", "{\"kid\":\"a\",\"kid\":\"b\"}", "[]", "" }) |unprotected| {
+        try expect.failure(error.InvalidHeader, jws.signJson(gpa, testing.io, &out.writer, .flattened, "p", &.{.{ .signer = signer, .unprotected = unprotected }}, .{}));
+    }
+}
+
 test "an ACME request: jwk, nonce and url protected, read back from the verified header" {
     var der: [48]u8 = undefined;
     _ = try std.fmt.hexToBytes(der[0..16], "302e020100300506032b657004220420");

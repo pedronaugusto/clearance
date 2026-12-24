@@ -21,6 +21,7 @@ const algorithms = @import("Algorithm.zig");
 const Key = @import("Key.zig");
 const jwk = @import("jwk.zig");
 const jws = @import("jws.zig");
+const UnprotectedNames = @import("unprotected.zig").Names;
 
 pub const KeyManagement = algorithms.KeyManagement;
 pub const ContentEncryption = algorithms.ContentEncryption;
@@ -137,9 +138,10 @@ pub const DecryptError = error{
     Malformed,
     TooLarge,
     /// Headers that break the rules: `alg` or `enc` missing, a name in two
-    /// of them, `crit` unprotected or empty or naming a registered member,
-    /// an `epk` of the wrong curve or off it, a PBES2 count past the bound
-    /// or a salt too short, an IV or tag of the wrong length.
+    /// of them, an unprotected one of more than 64 members, `crit`
+    /// unprotected or empty or naming a registered member, an `epk` of the
+    /// wrong curve or off it, a PBES2 count past the bound or a salt too
+    /// short, an IV or tag of the wrong length.
     InvalidHeader,
     /// `crit` names an extension: clearance understands none for JWE.
     UnsupportedCritical,
@@ -345,7 +347,7 @@ fn decryptChecked(io: std.Io, token: []const u8, keys: []const DecryptionKey, op
     if (shared.unprotected) |u| {
         unprotected_wire = try readHeader(arena, u);
         if (unprotected_wire.crit != null) return error.InvalidHeader;
-        try checkDisjoint(u, shared.protected);
+        try checkDisjoint(arena, u, &.{shared.protected});
     }
 
     var refusal: ?DecryptError = null;
@@ -386,8 +388,7 @@ fn decryptRecipient(io: std.Io, arena: std.mem.Allocator, shared: *const Shared,
     if (r.header) |h| {
         own = try readHeader(arena, h);
         if (own.crit != null) return error.InvalidHeader;
-        try checkDisjoint(h, shared.protected);
-        if (shared.unprotected) |u| try checkDisjoint(h, u);
+        try checkDisjoint(arena, h, &.{ shared.protected, shared.unprotected orelse "" });
     }
     const joint = shared.protected_wire.merge(unprotected).merge(own);
     if (joint.zip != null) {
@@ -444,30 +445,27 @@ fn decodeAlloc(arena: std.mem.Allocator, text: []const u8) DecryptError![]u8 {
     return base64url.decode(out, text) catch error.Malformed;
 }
 
-/// `crit` (RFC 7516 §4.1.13): never empty, no name twice, no registered
-/// name; any extension it names is one clearance does not understand.
+/// `crit` (RFC 7516 §4.1.13): never empty, no registered name; any
+/// extension it names is one clearance does not understand.
 fn checkCritical(wire: WireHeader) DecryptError!void {
     const names = wire.crit orelse return;
     if (names.len == 0) return error.InvalidHeader;
-    for (names, 0..) |name, i| {
-        for (names[0..i]) |earlier| if (std.mem.eql(u8, earlier, name)) return error.InvalidHeader;
+    for (names) |name| {
         for (registered) |r| if (std.mem.eql(u8, r, name)) return error.InvalidHeader;
     }
     return error.UnsupportedCritical;
 }
 
-/// Two headers name no member in common (RFC 7516 §7.2.1).
-fn checkDisjoint(a: []const u8, b: []const u8) DecryptError!void {
-    if (b.len == 0) return;
-    var members: strand.json.Members = undefined;
-    members.init(a, .{});
-    while (members.next() catch return error.InvalidHeader) |m| {
-        var name_buffer: [64]u8 = undefined;
-        const name = m.nameInto(&name_buffer) catch return error.InvalidHeader;
-        var theirs: strand.json.Members = undefined;
-        theirs.init(b, .{});
-        while (theirs.next() catch return error.InvalidHeader) |t| if (t.is(name)) return error.InvalidHeader;
-    }
+/// An unprotected header names no member one of `others` does (RFC 7516
+/// §7.2.1); an empty text among them is a header the document lacks.
+fn checkDisjoint(arena: std.mem.Allocator, unprotected: []const u8, others: []const []const u8) DecryptError!void {
+    var names: UnprotectedNames = undefined;
+    names.read(arena, unprotected) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        error.InvalidHeader => error.InvalidHeader,
+    };
+    defer names.deinit(arena);
+    for (others) |other| if (other.len != 0) try names.disjointFrom(other);
 }
 
 /// The one held key that fits: by `kid` when the header names one; with no

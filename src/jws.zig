@@ -11,6 +11,7 @@ const Algorithm = @import("Algorithm.zig").Algorithm;
 const hashLength = @import("Algorithm.zig").hashLength;
 const Key = @import("Key.zig");
 const jwk = @import("jwk.zig");
+const UnprotectedNames = @import("unprotected.zig").Names;
 
 const Writer = std.Io.Writer;
 /// Sizes in options: `.literal("16KiB")`.
@@ -446,8 +447,9 @@ fn decodePart(rest: *[]u8, text: []const u8, diagnostics: *Diagnostics) ReadErro
 /// `keys` gives for its headers; `Verified.index` names which, and only its
 /// protected header is returned as trusted. Every signature's `alg` must be
 /// in its protected header (an unprotected one could be changed in flight),
-/// its protected and unprotected names disjoint (§7.2.1), `crit` and `b64`
-/// protected. Strings live in `scratch` (`scratchLengthJson` bytes).
+/// its protected and unprotected names disjoint (§7.2.1), at most 64 of them
+/// unprotected, `crit` and `b64` protected. Strings live in `scratch`
+/// (`scratchLengthJson` bytes).
 pub fn verifyJson(document: []const u8, keys: []const Key, options: Options, scratch: []u8) VerifyError!Verified {
     aegis.assert.invariant(options.algorithms.len > 0, "options.algorithms.len > 0");
     var diagnostics: Diagnostics = .{};
@@ -557,33 +559,38 @@ fn verifySignature(sig: WireSignature, payload: []const u8, keys: []const Key, o
     const protected = sig.protected orelse return error.InvalidHeader;
     const read = try readSigned(.{ .protected = protected, .payload = payload, .signature = sig.signature, .signing_input = null }, options, rest, diagnostics);
     var unprotected_kid: ?[]const u8 = null;
-    if (sig.header) |raw| unprotected_kid = try checkUnprotected(raw.bytes, read.protected);
+    if (sig.header) |raw| {
+        var fixed: std.heap.FixedBufferAllocator = .init(rest.*);
+        unprotected_kid = checkUnprotected(fixed.allocator(), raw.bytes, read.protected) catch |err| return switch (err) {
+            error.OutOfMemory => error.ScratchTooSmall,
+            error.InvalidHeader => error.InvalidHeader,
+        };
+    }
     return verifyRead(read, unprotected_kid, keys, options, rest.*, diagnostics);
 }
 
 /// Checks an unprotected header against the protected one (RFC 7515
 /// §7.2.1: no name in both; `alg`, `crit` and `b64` protected only) and
-/// returns its `kid`.
-fn checkUnprotected(unprotected: []const u8, protected: []const u8) error{InvalidHeader}!?[]const u8 {
+/// returns its `kid`. `gpa` holds the names it unescapes, for the check only.
+fn checkUnprotected(gpa: std.mem.Allocator, unprotected: []const u8, protected: []const u8) error{ InvalidHeader, OutOfMemory }!?[]const u8 {
+    var names: UnprotectedNames = undefined;
+    try names.read(gpa, unprotected);
+    defer names.deinit(gpa);
+    for (names.slice()) |name| {
+        for ([_][]const u8{ "alg", "crit", "b64" }) |protected_only| if (std.mem.eql(u8, name, protected_only)) return error.InvalidHeader;
+    }
+    try names.disjointFrom(protected);
     var members: strand.json.Members = undefined;
     members.init(unprotected, .{});
-    var kid: ?[]const u8 = null;
     while (members.next() catch return error.InvalidHeader) |m| {
-        var name_buffer: [64]u8 = undefined;
-        const name = m.nameInto(&name_buffer) catch return error.InvalidHeader;
-        for ([_][]const u8{ "alg", "crit", "b64" }) |protected_only| if (std.mem.eql(u8, name, protected_only)) return error.InvalidHeader;
-        var theirs: strand.json.Members = undefined;
-        theirs.init(protected, .{});
-        while (theirs.next() catch return error.InvalidHeader) |t| if (t.is(name)) return error.InvalidHeader;
-        if (std.mem.eql(u8, name, "kid")) {
-            const value = m.value;
-            if (value.len < 2 or value[0] != '"' or value[value.len - 1] != '"') return error.InvalidHeader;
-            const text = value[1 .. value.len - 1];
-            if (std.mem.findScalar(u8, text, '\\') != null) return error.InvalidHeader;
-            kid = text;
-        }
+        if (!m.is("kid")) continue;
+        const value = m.value;
+        if (value.len < 2 or value[0] != '"' or value[value.len - 1] != '"') return error.InvalidHeader;
+        const text = value[1 .. value.len - 1];
+        if (std.mem.findScalar(u8, text, '\\') != null) return error.InvalidHeader;
+        return text;
     }
-    return kid;
+    return null;
 }
 
 /// The key a header names among `keys`.
@@ -721,7 +728,7 @@ pub const SignError = error{
     InvalidKey,
     SigningFailed,
     /// An extra member named as one clearance writes, or twice; a raw value
-    /// that is not one JSON value.
+    /// that is not one JSON value; an unprotected header a verifier refuses.
     InvalidHeader,
     /// An unencoded payload with a `.` in the compact serialization (RFC 7797
     /// §5.2), or signers of a JSON document that disagree on `b64`.
@@ -763,7 +770,7 @@ pub fn signCompact(gpa: std.mem.Allocator, io: std.Io, out: *Writer, header: Sig
 }
 
 /// One signature of a JSON document: its signer, its protected header, and
-/// an unprotected header (one JSON object, raw) or none.
+/// an unprotected header (one JSON object of at most 64 members, raw) or none.
 pub const JsonSigner = struct {
     signer: Signer,
     header: SignHeader = .{},
@@ -805,7 +812,7 @@ pub fn signJson(gpa: std.mem.Allocator, io: std.Io, out: *Writer, form: Serializ
         input.clearRetainingCapacity();
         try writeProtected(gpa, &input.writer, s.header, s.signer.algorithm());
         const protected_length = input.written().len;
-        if (s.unprotected) |u| _ = try checkUnprotectedForSigning(u, input.written());
+        if (s.unprotected) |u| try checkUnprotectedForSigning(gpa, u, input.written());
         try input.writer.writeByte('.');
         if (b64) try base64url.encode(&input.writer, payload) else try input.writer.writeAll(payload);
         var signature_buffer_owner: aegis.Secret([cloak.PrivateKey.max_signature]u8) = .init(undefined);
@@ -826,11 +833,14 @@ pub fn signJson(gpa: std.mem.Allocator, io: std.Io, out: *Writer, form: Serializ
 }
 
 /// An unprotected header a signer adds, checked as a verifier will.
-fn checkUnprotectedForSigning(unprotected: []const u8, protected_b64: []const u8) SignError!void {
-    var decoded: [4096]u8 = undefined;
-    if ((base64url.decodedLength(protected_b64) catch return error.InvalidHeader) > decoded.len) return error.InvalidHeader;
-    const protected = base64url.decode(&decoded, protected_b64) catch return error.InvalidHeader;
-    _ = checkUnprotected(unprotected, protected) catch return error.InvalidHeader;
+fn checkUnprotectedForSigning(gpa: std.mem.Allocator, unprotected: []const u8, protected_b64: []const u8) SignError!void {
+    const protected = base64url.decodeAlloc(gpa, protected_b64) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.Invalid => error.InvalidHeader,
+    };
+    defer gpa.free(protected);
+    // The `kid` it names is the verifier's to choose by.
+    _ = try checkUnprotected(gpa, unprotected, protected);
 }
 
 /// The names clearance writes into a protected header itself.

@@ -305,6 +305,27 @@ test "JWE: recipients selects the general syntax, whose top-level encrypted_key 
     try expect.failure(error.Malformed, jwe.decrypt(io, token, &.{rsa.key}, options, scratch));
 }
 
+test "JWE: an unprotected member's name may be of any length; 64 members at most" {
+    const secret: [16]u8 = @splat(0x4b);
+    const key = Key.hmac(&secret);
+    var flat: std.Io.Writer.Allocating = .init(gpa);
+    defer flat.deinit();
+    try jwe.encrypt(gpa, io, &flat.writer, .{ .enc = .a128gcm }, "content", &.{.{ .alg = .a128kw, .key = .{ .key = key } }}, .flattened, .{});
+    const held: jwe.DecryptionKey = .{ .material = .{ .secret = &secret } };
+    const long = "https://schemas.example.com/2026/identity/claims/tenant-region-code/of-the-sender";
+    for ([_]usize{ 1, 64, 65 }) |count| {
+        var token: std.Io.Writer.Allocating = .init(gpa);
+        defer token.deinit();
+        try token.writer.writeAll("{\"unprotected\":{\"" ++ long ++ "\":1");
+        for (1..count) |i| try token.writer.print(",\"m{d}\":0", .{i});
+        try token.writer.print("}},{s}", .{flat.written()[1..]});
+        const scratch = try gpa.alloc(u8, jwe.scratchLength(token.written().len));
+        defer gpa.free(scratch);
+        const d = jwe.decrypt(io, token.written(), &.{held}, options, scratch);
+        if (count > 64) try expect.failure(error.InvalidHeader, d) else try std.testing.expectEqualStrings("content", (try d).plaintext);
+    }
+}
+
 test "JWE: allowlists, keys and tampering: what a recipient refuses" {
     var set: jwk.KeySet = undefined;
     const key = try secretKey(&set, "5_8.key_wrap_using_aes-keywrap_with_aes-gcm.json");

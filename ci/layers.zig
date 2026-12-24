@@ -5,6 +5,7 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "codecs", .patterns = &.{ "src/base64url.zig", "src/time.zig" } },
     .{ .name = "algorithms", .patterns = &.{"src/Algorithm.zig"} },
     .{ .name = "keys", .patterns = &.{ "src/Key.zig", "src/jwk.zig" } },
+    .{ .name = "unprotected headers", .patterns = &.{"src/unprotected.zig"} },
     .{ .name = "JWS", .patterns = &.{"src/jws.zig"} },
     .{ .name = "JWE", .patterns = &.{"src/jwe.zig"} },
     .{ .name = "JWT", .patterns = &.{"src/jwt.zig"} },

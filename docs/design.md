@@ -32,6 +32,7 @@ module stays additive the day a user with an HTTP stack of its own needs one.
 | codecs | `base64url.zig`, `time.zig` | Strict base64url without padding (non-canonical trailing bits refused); NumericDate, and the clock lifetimes are kept on |
 | algorithms | `Algorithm.zig` | The JWS algorithms, ML-DSA (`AKP` keys, RFC 9964) among them; `none` unrepresentable |
 | keys | `Key.zig`, `jwk.zig` | JWK and JWKS read, validated and selected, for signatures or for encryption; private keys; thumbprints (RFC 7638, 9278) |
+| unprotected headers | `unprotected.zig` | An unprotected header's names, at most 64, held apart from every other header's |
 | JWS | `jws.zig` | Compact and JSON serializations, RFC 7797, verify and sign (or an external signer), `inspect` |
 | JWE | `jwe.zig` | Compact and JSON serializations, decrypt and encrypt, the safe subset |
 | JWT | `jwt.zig` | Registered claims by type, custom claims through strand, `Validation`, `Replay`, `inspect` |
