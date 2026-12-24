@@ -85,11 +85,12 @@ pub fn protectedResource(
     return error.NotFound;
 }
 
-/// The Bearer challenge of a resource's 401 or 403, from every
-/// `WWW-Authenticate` line of `headers`: where its metadata is
-/// (`resource_metadata`, RFC 9728 §5.1) and the scope it needs
-/// (`insufficient_scope`: a step-up, `challenge.writeStepUp`). Null when no
-/// challenge is Bearer. Strings live in `arena`.
+/// The challenge of a resource's 401 or 403, from every `WWW-Authenticate`
+/// line of `headers`: where its metadata is (`resource_metadata`, RFC 9728
+/// §5.1) and the scope it needs (`insufficient_scope`: a step-up,
+/// `challenge.writeStepUp`). Bearer or DPoP, as `scheme` says: the one that
+/// names the error (`challenge.readRefusal`). Null when there is neither.
+/// Strings live in `arena`.
 pub fn bearerChallenge(arena: std.mem.Allocator, headers: *const uplink.Headers) challenge.ReadError!?challenge.Bearer {
     var count: usize = 0;
     var counting = headers.iterator();
@@ -104,5 +105,5 @@ pub fn bearerChallenge(arena: std.mem.Allocator, headers: *const uplink.Headers)
         values[at] = f.value;
         at += 1;
     }
-    return challenge.read(arena, values);
+    return challenge.readRefusal(arena, values);
 }

@@ -137,7 +137,12 @@ pub fn readEncryptedResponse(comptime Claims: type, io: std.Io, arena: std.mem.A
 fn refusal(comptime Claims: type, arena: std.mem.Allocator, status: u16, challenges: []const []const u8, body: []const u8, options: ReadOptions) ReadError!?Response(Claims) {
     if (options.max_bytes.compare(.fromRaw(body.len)) == .lt) return error.TooLarge;
     if (status == 200) return null;
-    if (challenge.read(arena, challenges) catch null) |c| if (c.@"error") |code| if (code != .other) {
+    const said = challenge.readRefusal(arena, challenges) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // The body may still say why.
+        error.MalformedChallenge => null,
+    };
+    if (said) |c| if (c.@"error") |code| if (code != .other) {
         return .{ .refused = .{ .code = code, .name = .init(@tagName(code)), .description = .init(c.error_description orelse "") } };
     };
     var scratch: [1024]u8 = undefined;
@@ -229,6 +234,11 @@ test "a refusal is read from the challenge, else from the body" {
     const r = try readResponse(Standard, a, 401, "", &.{"Bearer error=\"invalid_token\", error_description=\"The Access Token expired\""}, "", .{ .subject = "s" }, .{});
     try expect.equal(errors.Code.invalid_token, r.refused.code);
     try testing.expectEqualStrings("The Access Token expired", r.refused.description.slice());
+    // A DPoP-bound token's refusal is in the DPoP challenge, beside a Bearer one or alone.
+    for ([_][]const u8{ "DPoP error=\"invalid_token\", algs=\"ES256\"", "Bearer, DPoP error=\"invalid_token\", algs=\"ES256\"" }) |line| {
+        const bound = try readResponse(Standard, a, 401, "", &.{line}, "", .{ .subject = "s" }, .{});
+        try expect.equal(errors.Code.invalid_token, bound.refused.code);
+    }
     const body = try readResponse(Standard, a, 403, "application/json", &.{}, "{\"error\":\"insufficient_scope\"}", .{ .subject = "s" }, .{});
     try expect.equal(errors.Code.insufficient_scope, body.refused.code);
     try expect.failure(error.UnexpectedStatus, readResponse(Standard, a, 500, "text/html", &.{}, "<html>", .{ .subject = "s" }, .{}));

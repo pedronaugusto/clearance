@@ -517,6 +517,14 @@ test "discovery: the issuer's locations in order, a 4xx trying the next, a wrong
     var w: std.Io.Writer = .fixed(&scope);
     try oauth.challenge.writeStepUp(&w, "files:read", bearer.scope.?);
     try testing.expectEqualStrings("files:read files:write", w.buffered());
+
+    // A resource that takes both schemes names the error in the DPoP challenge.
+    const either: uplink.Headers = .init(&.{
+        .{ .name = "WWW-Authenticate", .value = "Bearer, DPoP error=\"insufficient_scope\", scope=\"files:write\", algs=\"ES256\"" },
+    });
+    const dpop = (try oauth.bearerChallenge(arena.allocator(), &either)).?;
+    try expect.equal(oauth.challenge.Bearer.Scheme.dpop, dpop.scheme);
+    try testing.expectEqualStrings("files:write", dpop.scope.?);
 }
 
 test "the code flow: PKCE, state, iss and the resource carried to the token endpoint; then a refresh" {

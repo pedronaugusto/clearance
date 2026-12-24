@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.TokenSet.client_id`, the client a grant gave the tokens to, written and read with the set, and `oauth.TokenSet.belongsTo`. `oauth.token.ReadOptions.client_id` is what a token response read by hand names.
 - `clearance.time.Span` and `clearance.time.wholeSeconds`: a `std.Io.Duration` in the whole seconds a token's dates are counted in.
 - `oauth.ExchangeOptions`, and the names `oauth.AuthorizationFlow.VerifyIdTokenError` and `VerifyNestedIdTokenError`.
+- `oauth.challenge.readRefusal`: the challenge that names the error, Bearer or DPoP, of a resource that writes both.
 
 ### Fixed
 
@@ -35,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jws.sign` and `jws.signJson` check a raw header member to its end whatever its width: one whose objects hold more than 128 names was written unchecked past that, so a text that is not one JSON value could be signed as part of the header. It is `InvalidHeader`.
 - An unprotected header of a JWS or a JWE is one JSON object of at most 64 members, whose names may be of any length: a name of more than 64 bytes was `InvalidHeader`, and a header of many members was read again for each of them. `jws.signJson` refuses with `InvalidHeader` one that has text after its object or a name twice, which was written into the document as given.
 - `oauth.challenge.read` and `readScheme` copy every value into the arena, as documented: one written without quotes (`scope=admin`) was a slice of the header, dangling once the response was gone.
+- A refusal is read from the DPoP challenge when the Bearer one names no error, as a resource answers a DPoP-bound token (RFC 9449 section 7.1): `oauth.userinfo` answered `UnexpectedStatus` for an expired one, and `oauth.bearerChallenge` lost the scope a step-up asks for.
 
 ## [0.6.1] - 2026-12-22
 

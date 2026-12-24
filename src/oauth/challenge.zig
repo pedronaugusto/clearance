@@ -76,6 +76,23 @@ pub fn readScheme(arena: std.mem.Allocator, values: []const []const u8, scheme: 
     return null;
 }
 
+/// The challenge that says why a resource refused a request: the first
+/// Bearer one when it names an error, else the first DPoP one when that does.
+/// With no error in either, the first Bearer one, else the first DPoP one;
+/// null when there is neither. A resource that takes both schemes writes a
+/// challenge for each and names the error in the one the token came by
+/// (RFC 9449 §7.1); where its metadata is holds for both, and is taken from
+/// the other when only that one says. Strings live in `arena`.
+pub fn readRefusal(arena: std.mem.Allocator, values: []const []const u8) ReadError!?Bearer {
+    const bearer = try readScheme(arena, values, .bearer);
+    const dpop = try readScheme(arena, values, .dpop);
+    var said = bearer orelse return dpop;
+    var other = dpop orelse return bearer;
+    if (said.@"error" == null and other.@"error" != null) std.mem.swap(Bearer, &said, &other);
+    if (said.resource_metadata == null) said.resource_metadata = other.resource_metadata;
+    return said;
+}
+
 fn kept(arena: std.mem.Allocator, value: ?[]const u8) std.mem.Allocator.Error!?[]const u8 {
     return try arena.dupe(u8, value orelse return null);
 }
@@ -166,6 +183,20 @@ test "a Bearer challenge is read among others, its error and metadata kept" {
     const dpop = (try readScheme(arena.allocator(), &.{"Bearer, DPoP error=\"use_dpop_nonce\", algs=\"ES256\""}, .dpop)).?;
     try expect.equal(errors.Code.use_dpop_nonce, dpop.@"error".?);
     try testing.expectEqualStrings("ES256", dpop.algs.?);
+}
+
+test "a refusal is the challenge that names the error, whichever its scheme" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const both = (try readRefusal(a, &.{"Bearer resource_metadata=\"https://rs.example/m\", DPoP error=\"insufficient_scope\", scope=\"admin\", algs=\"ES256\""})).?;
+    try expect.equal(Bearer.Scheme.dpop, both.scheme);
+    try testing.expectEqualStrings("admin", both.scope.?);
+    try testing.expectEqualStrings("https://rs.example/m", both.resource_metadata.?);
+    try expect.equal(Bearer.Scheme.bearer, (try readRefusal(a, &.{ "DPoP algs=\"ES256\"", "Bearer error=\"invalid_token\"" })).?.scheme);
+    try expect.equal(Bearer.Scheme.bearer, (try readRefusal(a, &.{ "DPoP algs=\"ES256\"", "Bearer" })).?.scheme);
+    try expect.equal(Bearer.Scheme.dpop, (try readRefusal(a, &.{"DPoP algs=\"ES256\""})).?.scheme);
+    try expect.equal(@as(?Bearer, null), try readRefusal(a, &.{"Basic realm=\"x\""}));
 }
 
 test "a challenge read outlives the header it came in" {
