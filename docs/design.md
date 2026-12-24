@@ -144,8 +144,8 @@ answer's lifetime clamped to 5 minutes..24 hours (1 hour when it gives none), fe
 most once per cooldown (60 s) whatever unknown `kid`s arrive, one fetch at a time for all its
 waiters, and a set past its expiry still used for a grace (`stale_if_error`, 1 hour; zero
 turns it off) while one task fetches the next and while its key server fails. A fetch is done
-within 10 s or has failed; an `Io` with no task to spare can keep no timeout, and there the caller
-asks for none. A rotation costs no refused token, and a flood of bad `kid`s is no flood of fetches.
+within 10 s or has failed; an `Io` with no task to spare cannot open a connection under a timeout,
+and there the caller asks for none. A rotation costs no refused token, and a flood of bad `kid`s is no flood of fetches.
 
 **Client authentication.** The caller's `Credentials` name the method; `client_auth.choose` picks
 the first of those a client can do that the server's metadata lists. `client_secret_basic` form-encodes id and secret before Basic (RFC 6749 §2.3.1, a
@@ -170,8 +170,8 @@ refresh token once, and a dead server costs them one `exchange` (30 s). A task c
 sends the refresh token ends at once and passes the turn to one that waits. A refresh token sent
 is spent, and the answer alone holds the next one: from the request until the answer is in the
 store a cancel waits, for `exchange` and the store's own time at most, and the set is returned.
-An `Io` with no task to spare can keep no timeout: there `exchange` is null, and a cancel waits for
-as long as the server takes.
+An `Io` with no task to spare bounds an exchange on a connection already open, and cannot open one
+under a timeout: there `exchange` is null, and a cancel waits for as long as the server takes.
 When `exchange` ends a renewal nobody knows whether the server took the token: the call is
 `TimedOut` and the store keeps what it had, which the next call sends again. Refused
 `invalid_grant`, it reads the store again before it forgets, for another refresher on the same

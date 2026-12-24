@@ -48,8 +48,9 @@ pub const Options = struct {
     /// answer.
     stale_if_error: std.Io.Duration = .fromSeconds(60 * 60),
     /// A fetch is done within ten seconds, or it has failed. An `Io` with no
-    /// task to spare cannot keep a timeout: there every fetch is refused with
-    /// `ConcurrencyUnavailable`, before it runs. On such an `Io` write
+    /// task to spare cannot open a connection under a timeout: there a fetch
+    /// that needs one is refused with `ConcurrencyUnavailable`, before it
+    /// runs. On such an `Io` write
     /// `.fetch = .{}`, and the task that fetches waits for as long as the key
     /// server takes, with every task that waits for that fetch: one with no
     /// set to use, or with a key the set lacks.

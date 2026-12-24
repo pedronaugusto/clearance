@@ -47,11 +47,11 @@ pub const Options = struct {
     /// call sends it again, and a server that did take it may end the grant.
     ///
     /// Null is no limit of its own: `FreshOptions.token`'s timeout alone ends
-    /// a renewal. It is for an `Io` with no task to spare, which cannot keep
-    /// a timeout and refuses a renewal that has one with
-    /// `ConcurrencyUnavailable`. With no timeout in either place a cancel
-    /// waits for as long as the server takes, and so do the tasks that wait
-    /// for the renewal.
+    /// a renewal. It is for an `Io` with no task to spare, which cannot open
+    /// a connection under a timeout: a renewal that has one and needs a new
+    /// connection is refused with `ConcurrencyUnavailable`, nothing sent.
+    /// With no timeout in either place a cancel waits for as long as the
+    /// server takes, and so do the tasks that wait for the renewal.
     ///
     /// A name looked up by a libc that cannot be interrupted
     /// (`std.Io.Threaded` on macOS) is waited for past the limit, with

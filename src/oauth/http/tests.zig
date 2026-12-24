@@ -1732,7 +1732,7 @@ test "a workload's JWT as the grant, with no client; a refusal is the server's a
     try expect.equal(before + 1, p.token_requests);
 }
 
-/// An `Io` with no task to spare: no timeout of an exchange can be kept.
+/// An `Io` with no task to spare: no connection can be opened under a timeout.
 const Serial = shakedown.Layer(u8, .{
     .concurrent = struct {
         fn concurrent(_: ?*anyopaque, _: usize, _: std.mem.Alignment, _: []const u8, _: std.mem.Alignment, _: *const fn (*const anyopaque, *anyopaque) void) Io.ConcurrentError!*Io.AnyFuture {
@@ -1787,10 +1787,14 @@ test "a renewal is bounded unless told otherwise: refused where no timeout can b
     defer p.stop(testing.io);
     var serial: Serial = .init(testing.io, 0);
     const io = serial.io();
+    // Discovered through a client of its own: its connection is kept, and one
+    // already open serves a timeout with no task.
+    var finder: uplink.Client = .init(gpa, .{});
+    defer finder.deinit(io);
+    var server = try oauth.discover(gpa, io, &finder, p.base, .{});
+    defer server.deinit();
     var http: uplink.Client = .init(gpa, .{});
     defer http.deinit(io);
-    var server = try oauth.discover(gpa, io, &http, p.base, .{});
-    defer server.deinit();
     var memory: oauth.store.Memory = .init(gpa);
     defer memory.deinit();
     const key = "https://rs.example/mcp";

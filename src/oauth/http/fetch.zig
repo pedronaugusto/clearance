@@ -25,8 +25,8 @@ pub const Error = error{
     TlsFailed,
     Canceled,
     OutOfMemory,
-    /// The `Io` has no task to keep the exchange's timeout: refused before it
-    /// ran, never run unbounded. This side's, never the endpoint's.
+    /// The `Io` has no task to keep the timeout while a connection is opened:
+    /// refused before it ran, never run unbounded. This side's, never the endpoint's.
     ConcurrencyUnavailable,
 };
 
