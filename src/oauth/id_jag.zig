@@ -117,9 +117,11 @@ pub const Response = union(enum) {
 };
 
 pub const ReadOptions = struct {
-    /// When the answer arrived: the ID-JAG's times are checked against it.
+    /// When the answer arrived, or the request was sent: the ID-JAG's times
+    /// are checked against it.
     now: std.Io.Timestamp,
-    /// Clock skew forgiven on an `iat` in the future.
+    /// Clock skew forgiven on an `iat` or `nbf` in the future, at most five
+    /// minutes. None is on `exp`: the ID-JAG is redeemed next.
     leeway: std.Io.Duration = .fromSeconds(60),
     max_bytes: aegis.units.Bytes(usize) = .literal("64KiB"),
 };
@@ -171,6 +173,7 @@ pub fn readIssued(gpa: std.mem.Allocator, status: u16, body: []const u8, request
         .audience = request.audience,
         .typ = typ,
         .required = .{ .iss = true, .sub = true, .aud = true, .exp = true, .iat = true, .jti = true },
+        .leeway = options.leeway,
         .max_bytes = options.max_bytes,
     }, options.now, scratch);
     const registered = read.registered;
@@ -178,7 +181,9 @@ pub fn readIssued(gpa: std.mem.Allocator, status: u16, body: []const u8, request
     // of them could spend at another.
     if (registered.aud.values.len != 1) return error.WrongAudience;
     if (blank(registered.sub.?) or blank(registered.jti.?)) return error.MissingClaim;
-    const latest = time.NumericDate.fromRaw(time.unixSeconds(options.now)).saturatingAdd(time.wholeSeconds(options.leeway, .down));
+    const today = time.NumericDate.fromRaw(time.unixSeconds(options.now));
+    if (today.compare(.fromRaw(registered.exp.?)) != .lt) return error.Expired;
+    const latest = today.saturatingAdd(time.wholeSeconds(options.leeway, .down));
     if (time.NumericDate.fromRaw(registered.iat.?).compare(latest) == .gt) return error.TooOld;
     const claims = read.claims;
     var rest: std.heap.FixedBufferAllocator = .init(read.rest);
@@ -433,6 +438,13 @@ test "an ID-JAG for anything else is refused" {
     try expect.failure(error.TooOld, readWith(c, typ, "", asked));
     // The answer says another scope than the token carries.
     try expect.failure(error.WrongScope, readWith(good, typ, ",\"scope\":\"files:write\"", asked));
+
+    // `nbf` is forgiven the same skew as `iat`, `exp` none.
+    const dated = .{ .iss = good.iss, .sub = good.sub, .aud = good.aud, .client_id = good.client_id, .jti = good.jti, .iat = now_s + 1, .nbf = now_s + 1, .exp = good.exp, .resource = good.resource };
+    var ahead = try readWith(dated, typ, "", asked);
+    ahead.granted.deinit();
+    const later = .{ .iss = good.iss, .sub = good.sub, .aud = good.aud, .client_id = good.client_id, .jti = good.jti, .iat = good.iat, .nbf = now_s + 120, .exp = good.exp, .resource = good.resource };
+    try expect.failure(error.NotYetValid, readWith(later, typ, "", asked));
 
     const two_audiences = .{ .iss = good.iss, .sub = good.sub, .aud = [_][]const u8{ "https://as.example", "https://other-as.example" }, .client_id = good.client_id, .jti = good.jti, .iat = good.iat, .exp = good.exp, .resource = good.resource };
     try expect.failure(error.WrongAudience, readWith(two_audiences, typ, "", asked));

@@ -37,6 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An unprotected header of a JWS or a JWE is one JSON object of at most 64 members, whose names may be of any length: a name of more than 64 bytes was `InvalidHeader`, and a header of many members was read again for each of them. `jws.signJson` refuses with `InvalidHeader` one that has text after its object or a name twice, which was written into the document as given.
 - `oauth.challenge.read` and `readScheme` copy every value into the arena, as documented: one written without quotes (`scope=admin`) was a slice of the header, dangling once the response was gone.
 - A refusal is read from the DPoP challenge when the Bearer one names no error, as a resource answers a DPoP-bound token (RFC 9449 section 7.1): `oauth.userinfo` answered `UnexpectedStatus` for an expired one, and `oauth.bearerChallenge` lost the scope a step-up asks for.
+- `oauth.requestIdJag` and `oauth.id_jag.readIssued` forgive an `nbf` in the future the clock skew they forgive an `iat`, `ReadOptions.leeway`: an identity provider that writes `nbf` as its own time was `NotYetValid` whenever its clock was a second ahead. That leeway is at most five minutes, as everywhere.
 
 ## [0.6.1] - 2026-12-22
 
