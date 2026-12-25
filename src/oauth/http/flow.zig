@@ -609,7 +609,7 @@ pub const DeviceFlow = struct {
             const seconds: i64 = time.unixSeconds(now);
             // A request after the codes expired would only be refused.
             if (seconds +| @as(i64, flow.authorization.interval) >= flow.authorization.expires_at) return error.Expired;
-            const interval = std.Io.Duration.fromSeconds(flow.authorization.interval);
+            const interval = aegis.units.Duration(.second, u32).fromRaw(flow.authorization.interval).toIoDuration();
             const due: std.Io.Clock.Timestamp = .fromNow(io, .{ .raw = interval, .clock = .awake });
             // A timed wait may end before its deadline by a timer tick
             // (Windows times it on interrupt time, not on the awake clock),
