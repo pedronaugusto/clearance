@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
 ### Breaking
 
 - `jwt.Duration`, `id_token.Duration`, `oauth.RemoteKeySet.Duration` and `oauth.Introspector.Duration` are gone: every span is a `std.Io.Duration`. That is every `leeway` and `max_age`, the `lifetime` of `oauth.client_auth.PrivateKeyJwt` and `oauth.request_object.Options`, the five spans of `oauth.RemoteKeySet.Options`, `oauth.Introspector.Options.max_lifetime`, and what `dpop.record` and `oauth.TokenSet.expiresWithin` take. Write `.fromSeconds(30)` for `.literal("30s")`. A span is counted in whole seconds: a part of one is dropped, and counts as a whole one in a margin and in `cooldown`. A negative span is zero, and the longest one overflows nothing (in `clearance`: `access_token.Expected.leeway`, `dpop.Expected.leeway`, `dpop.Expected.max_age`, `id_token.Expected.leeway`, `id_token.Expected.max_age`, `jwt.Inspection.leeway`, `jwt.Inspection.max_age`, `jwt.Validation.leeway`, `jwt.Validation.max_age`, `logout.Expected.leeway`; in `clearance.oauth`: `oauth.Introspector.Duration`, `oauth.Introspector.Options.max_lifetime`, `oauth.RemoteKeySet.Duration`, `oauth.RemoteKeySet.Options.cooldown`, `oauth.RemoteKeySet.Options.lifetime`, `oauth.RemoteKeySet.Options.max_lifetime`, `oauth.RemoteKeySet.Options.min_lifetime`, `oauth.RemoteKeySet.Options.stale_if_error`, `oauth.TokenSet.expiresWithin`, `oauth.token.TokenSet.expiresWithin`, `oauth.bearer.Dpop.max_age`, `oauth.bearer.Verifier.leeway`, `oauth.client_auth.PrivateKeyJwt.lifetime`, `oauth.id_jag.ReadOptions.leeway`, `oauth.request_object.Options.lifetime`).
@@ -32,6 +34,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `clearance.time.Span` and `clearance.time.wholeSeconds`: a `std.Io.Duration` in the whole seconds a token's dates are counted in.
 - `oauth.ExchangeOptions`, and the names `oauth.AuthorizationFlow.VerifyIdTokenError` and `VerifyNestedIdTokenError`.
 - `oauth.challenge.readRefusal`: the challenge that names the error, Bearer or DPoP, of a resource that writes both.
+
+### Changed
+
+- Pins aegis 0.6.0, strand 0.18.0, cloak 0.26.0 and uplink 0.13.0.
 
 ### Fixed
 

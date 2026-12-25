@@ -1,6 +1,6 @@
 .{
     .name = .clearance,
-    .version = "0.6.1",
+    .version = "0.7.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x2f4ccbd6f8a602f9, // Changing this has security and trust implications.
     // What a consumer fetches: the module and its documents. The tests,
@@ -16,28 +16,28 @@
     },
     .dependencies = .{
         .aegis = .{
-            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.1#1114a8af2ebaa48bee6aa21ba89f077ed6ea65a0",
-            .hash = "aegis-0.5.1-rsxourZqDgA5PtZgqxWGXDk3Pi5lhNR_x5RuATjKxETM",
+            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.6.0#4316d55f13214f2c2ede08677e947c0dd57b1993",
+            .hash = "aegis-0.6.0-rsxouhplDwC0BU9owGD90dg7gLVM0sOEkevGPTkI4kAM",
         },
 
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.2#9d79523260da3c3ceac2eb670c17651ef39d316e",
-            .hash = "strand-0.16.2-8LNWVgnXJwCVOB1XcowXouHSNxRlq8E1YbWf2ge4nXaS",
+            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.18.0#4e0b907283c00102a47c93d35e267bc57d62c9c8",
+            .hash = "strand-0.18.0-8LNWVrbVLgD47VgbbYkn6YctdLeqXcQ-i05CLxpNoPgS",
         },
         .cloak = .{
-            .url = "git+https://github.com/pedronaugusto/cloak?ref=v0.25.3#15aa59c232dd1fe1b454a3dce6e67d29ef67da53",
-            .hash = "cloak-0.25.3-9onwcRTRgQDBPKzxu2L6w2rnX0GwTicpNIKj3nCYvBAG",
+            .url = "git+https://github.com/pedronaugusto/cloak?ref=v0.26.0#197fe8260e4e99f7ac88925138c26f5a5dd26870",
+            .hash = "cloak-0.26.0-9onwcX9WhADeptxYguhA7YoZ96LEV8n1qeADC-XCekFA",
         },
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.12.3#8fa38073f8306e6903c53ddfe99981e8e4ea05e3",
-            .hash = "uplink-0.12.3-0eVSJtIEJACOzJGlz_VWm2zRZzx0qLQpdjNEhfuLUUsK",
+            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.13.0#f8c5e11d2d43a4b052588fc7e05bec382d57856a",
+            .hash = "uplink-0.13.0-0eVSJiyrKQAd8y6VhQgEdz0FtSIyIGnuI6umHwMVczpD",
             .lazy = true,
         },
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.3#6f72708d7d75a810dc9b33bd6d8ebba476647ab9",
-            .hash = "shakedown-0.8.3-BR8U4zqoIADizT7FXO9_DKEk-XIkExhQkcpBoZRGcwCO",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.10.0#d137824dd090c7e01769463bc2db44d0ca7431eb",
+            .hash = "shakedown-0.10.0-BR8U43U2JAAJ67hJ1SHjx5Cg4-jT3CyqMGTdqTLFIVUM",
         },
     },
     .tools = .{
