@@ -10,11 +10,14 @@ const metadata = @import("../metadata.zig");
 const challenge = @import("../challenge.zig");
 const fetch = @import("fetch.zig");
 
+/// How a metadata document is fetched, and the longest one read.
 pub const Options = struct {
     fetch: fetch.Options = .{},
     max_bytes: fetch.Bytes = .literal("1MiB"),
 };
 
+/// What fetching an authorization server's or a resource's metadata can fail
+/// with.
 pub const Error = fetch.Error || metadata.ReadError || error{
     /// The issuer or resource is not an HTTPS URL (or HTTP to loopback), or
     /// an issuer has a query.

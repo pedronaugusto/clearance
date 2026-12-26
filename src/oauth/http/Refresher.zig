@@ -59,6 +59,8 @@ pub const Options = struct {
     exchange: ?std.Io.Duration = .fromSeconds(30),
 };
 
+/// How `fresh` renews a set, and who keeps the new tokens when the store
+/// cannot.
 pub const FreshOptions = struct {
     /// Its timeout counts for a renewal where it ends before
     /// `Options.exchange` does, or where that is null.
@@ -71,6 +73,8 @@ pub const FreshOptions = struct {
     unsaved: ?*?TokenSet = null,
 };
 
+/// What `fresh` can fail with: the renewal's errors, whichever task made it,
+/// and the store's.
 pub const FreshError = flow.RefreshError || store.LoadError || store.SaveError || error{
     /// The refresh was refused for a reason other than the grant's end
     /// (`invalid_grant`): the server's error, not this client's tokens.

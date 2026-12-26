@@ -30,6 +30,8 @@ const Server = metadata.AuthorizationServer;
 const Client = client_auth.Client;
 const TokenSet = token.TokenSet;
 
+/// What a token request carries beside its grant, how it is sent, and the
+/// longest answer read.
 pub const TokenOptions = struct {
     /// RFC 8707's `resource`, once each: MCP names its server here.
     resources: []const []const u8 = &.{},
@@ -56,6 +58,8 @@ pub const ExchangeOptions = struct {
     }
 };
 
+/// What a token request can fail with. A server that refuses the grant is no
+/// error: that is the answer's `refused`.
 pub const TokenError = fetch.Error || client_auth.Error || token.ReadError || error{
     /// The metadata names no token endpoint.
     NoTokenEndpoint,
@@ -153,6 +157,8 @@ pub fn jwtBearer(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, serve
     return requestToken(gpa, io, http, server, client, .{ .jwt_bearer = .{ .assertion = assertion, .scope = scope } }, .{ .requested_scope = scope }, options);
 }
 
+/// What `requestIdJag` can fail with. `NoTokenEndpoint`: the identity
+/// provider's metadata names none.
 pub const IdJagError = fetch.Error || client_auth.Error || id_jag.RequestError || id_jag.ReadError || error{NoTokenEndpoint};
 
 /// An ID-JAG from the identity provider `idp` (its metadata, discovered or
@@ -170,6 +176,8 @@ pub fn requestIdJag(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, id
     return id_jag.readIssued(gpa, sent.answer.status, sent.answer.body.expose(), request, .{ .now = sent.at, .max_bytes = options.max_bytes });
 }
 
+/// What `redeemIdJag` can fail with. `NoTokenEndpoint`: the authorization
+/// server's metadata names none.
 pub const RedeemError = fetch.Error || client_auth.Error || id_jag.RedemptionError || error{
     NoTokenEndpoint,
     /// The ID-JAG expired before it was sent: a new one is due.
@@ -189,6 +197,8 @@ pub fn redeemIdJag(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, ser
     return id_jag.readRedemption(gpa, sent.answer.status, sent.answer.body.expose(), grant, resource, .{ .now = sent.at, .client_id = client.id, .max_bytes = options.max_bytes });
 }
 
+/// What `refresh` can fail with: a token request's errors, and a set that
+/// cannot be refreshed by this client, for which nothing is sent.
 pub const RefreshError = TokenError || error{
     /// The set names no client, or another than the one asking: a refresh
     /// token is only ever sent for the client it was given to (RFC 6749 §6).
@@ -624,11 +634,13 @@ pub const DeviceFlow = struct {
     }
 };
 
+/// How a revocation is sent, and the longest answer read.
 pub const RevokeOptions = struct {
     max_bytes: fetch.Bytes = .literal("64KiB"),
     fetch: fetch.Options = .{},
 };
 
+/// What `revoke` can fail with.
 pub const RevokeError = fetch.Error || client_auth.Error || revocation.ReadError || error{
     /// The metadata names no revocation endpoint.
     NoRevocationEndpoint,
@@ -647,6 +659,8 @@ pub fn revoke(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: 
     return revocation.readResponse(answer.status, answer.body.expose(), .{ .max_bytes = options.max_bytes });
 }
 
+/// How the user's claims are asked for, and how an answer that is signed or
+/// encrypted is read.
 pub const UserInfoOptions = struct {
     /// Set when the client registered signed answers: the keys and
     /// algorithms that verify them (the issuer and client come from the
@@ -665,6 +679,7 @@ pub const UserInfoOptions = struct {
     fetch: fetch.Options = .{},
 };
 
+/// What fetching the user's claims can fail with.
 pub const UserInfoError = fetch.Error || userinfo_message.ReadError || dpop.ProofError || error{
     /// The metadata names no UserInfo endpoint.
     NoUserInfoEndpoint,
@@ -719,6 +734,7 @@ pub fn userinfo(comptime Claims: type, arena: std.mem.Allocator, io: std.Io, htt
     }
 }
 
+/// How a registration is sent, and the longest answer read.
 pub const RegisterOptions = struct {
     /// RFC 7591 §3's initial access token, when the server asks for one.
     initial_access_token: ?[]const u8 = null,
@@ -729,6 +745,7 @@ pub const RegisterOptions = struct {
     fetch: fetch.Options = .{},
 };
 
+/// What `register` can fail with.
 pub const RegisterError = fetch.Error || registration.WriteError || registration.ReadError || error{
     /// The metadata names no registration endpoint.
     NoRegistrationEndpoint,

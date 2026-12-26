@@ -67,6 +67,8 @@ pub const PrivateKeyJwt = struct {
     lifetime: std.Io.Duration = .fromSeconds(60),
 };
 
+/// An OAuth client as one authorization server knows it: its id there, and
+/// what it authenticates with.
 pub const Client = struct {
     id: []const u8,
     credentials: Credentials = .none,
