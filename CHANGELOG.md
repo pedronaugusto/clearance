@@ -6,8 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-26
+
 ### Changed
 
+- Pins uplink 0.14.0.
 - Every name a module exports has a doc comment.
 
 ## [0.7.0] - 2026-12-25

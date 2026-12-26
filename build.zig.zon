@@ -1,6 +1,6 @@
 .{
     .name = .clearance,
-    .version = "0.7.0",
+    .version = "0.7.1",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x2f4ccbd6f8a602f9, // Changing this has security and trust implications.
     // What a consumer fetches: the module and its documents. The tests,
@@ -29,8 +29,8 @@
             .hash = "cloak-0.26.0-9onwcX9WhADeptxYguhA7YoZ96LEV8n1qeADC-XCekFA",
         },
         .uplink = .{
-            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.13.0#f8c5e11d2d43a4b052588fc7e05bec382d57856a",
-            .hash = "uplink-0.13.0-0eVSJiyrKQAd8y6VhQgEdz0FtSIyIGnuI6umHwMVczpD",
+            .url = "git+https://github.com/pedronaugusto/uplink?ref=v0.14.0#23a44d36088a33351c80ce8e06d39a940a2aebee",
+            .hash = "uplink-0.14.0-0eVSJpvLKQBDyRYYLnDP5altf28Qy5pu_NaKIjWy1Ncw",
             .lazy = true,
         },
     },
