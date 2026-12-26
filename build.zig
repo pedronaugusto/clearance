@@ -128,6 +128,15 @@ pub fn dev(b: *std.Build, tools: type) void {
     b.step("discover", "Discover issuers and fetch their keys: -- <issuer>...").dependOn(&discover_run.step);
     check.dependOn(&discover.step);
 
+    // A project that depends on clearance by path, with nothing to fetch
+    // from: it takes `clearance`, and `clearance.oauth` from the function that
+    // makes it, whose uplink is fetched already, asked for first.
+    tools.preflight.addConsumerCheck(b, p, .{
+        .package = "clearance",
+        .program = p.path("ci/consumer.zig"),
+        .modules = &.{"clearance"},
+        .functions = &.{"oauth"},
+    });
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
         // The release tier fuzzes the properties and runs the suite under
@@ -141,15 +150,6 @@ pub fn dev(b: *std.Build, tools: type) void {
             .target = target,
             .optimize = optimize,
         },
-    });
-    // A project that depends on clearance by path, with nothing to fetch
-    // from: it takes `clearance`, and `clearance.oauth` from the function that
-    // makes it, whose uplink is fetched already, asked for first.
-    tools.preflight.addConsumerCheck(b, p, .{
-        .package = "clearance",
-        .program = p.path("ci/consumer.zig"),
-        .modules = &.{"clearance"},
-        .functions = &.{"oauth"},
     });
 }
 

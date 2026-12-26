@@ -236,6 +236,8 @@ authorization requests (RFC 9396), JARM and CIBA; JWE's RSA1_5 and `zip`,
 and its 192-bit AES algorithms (A192KW, A192GCMKW, A192GCM, A192CBC-HS384:
 std has no AES-192, and nothing needs it).
 
+It does not build for 32-bit x86.
+
 ## Built with
 
 cloak verifies and signs (ECDSA in the fixed-width form JOSE uses, RSA
