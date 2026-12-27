@@ -103,7 +103,9 @@ pub const VerifyError = jwt.VerifyError || error{
 
 /// Verifies an access token, reading the caller's claims into `Extra` (a
 /// struct, or `void`). Strings borrow from `scratch` (at least
-/// `jws.scratchLength(token.len)` bytes) and the keys.
+/// `jws.scratchLength(token.len)` bytes) and the keys. `iat` is required and
+/// not held against `now`, as `jwt.verify` does only under a `max_age`:
+/// `exp` and `nbf` bound a token, and an issuer's clock may run ahead.
 pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expected: Expected, now: std.Io.Timestamp, scratch: []u8) VerifyError!Verified(Extra) {
     var diagnostics: jws.Diagnostics = .{};
     defer if (expected.diagnostics) |d| {
