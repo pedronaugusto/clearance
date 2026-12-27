@@ -10,7 +10,7 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var out_buffer: [1024]u8 = undefined;
-    var out = std.Io.File.stdout().writer(io, &out_buffer);
+    var out = std.Io.File.stdout().writerStreaming(io, &out_buffer);
     const w = &out.interface;
     defer w.flush() catch |err| std.log.debug("stdout not flushed: {t}", .{err});
     if (args.len < 2) return w.writeAll("usage: discover <issuer>...\n");
