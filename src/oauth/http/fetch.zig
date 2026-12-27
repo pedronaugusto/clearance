@@ -241,6 +241,7 @@ fn readSecret(gpa: std.mem.Allocator, io: std.Io, response: *uplink.Response, li
 
 fn readFailure(response: *const uplink.Response) Error {
     return switch (response.failure()) {
+        error.OutOfMemory => error.OutOfMemory,
         error.TimedOut => error.TimedOut,
         error.Canceled => error.Canceled,
         error.ConcurrencyUnavailable => error.ConcurrencyUnavailable,
