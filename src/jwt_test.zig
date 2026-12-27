@@ -48,6 +48,10 @@ test "the time claims, with leeway" {
     try check("{\"exp\":1700000000.5e0}", .{ .algorithms = &.{.hs256}, .leeway = .fromSeconds(1) });
     try expect.failure(error.TooOld, check("{\"exp\":1800000000,\"iat\":1699990000}", .{ .algorithms = &.{.hs256}, .max_age = .fromSeconds(3600) }));
     try check("{\"exp\":1800000000,\"iat\":1699999000}", .{ .algorithms = &.{.hs256}, .max_age = .fromSeconds(3600) });
+    // A token issued in the future, and as far ahead as the leeway goes.
+    try expect.failure(error.TooOld, check("{\"exp\":1800000000,\"iat\":1700000001}", base));
+    try check("{\"exp\":1800000000,\"iat\":1700000005}", .{ .algorithms = &.{.hs256}, .leeway = .fromSeconds(5) });
+    try expect.failure(error.TooOld, check("{\"exp\":1800000000,\"iat\":1700000006}", .{ .algorithms = &.{.hs256}, .leeway = .fromSeconds(5) }));
 }
 
 test "a registered claim of the wrong type refuses the token, never reads as absent (jsonwebtoken CVE-2026-25537)" {

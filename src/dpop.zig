@@ -377,6 +377,11 @@ test "a proof is written with its key in the header and verified for its request
     try expect.failure(error.WrongRequest, verifyProof(testing.io, text, .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://server.example.com/other" }, test_now, &scratch, &verified));
     try expect.failure(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds + 61 * std.time.ns_per_s }, &scratch, &verified));
     try expect.failure(error.TooOld, verifyProof(testing.io, text, expected, .{ .nanoseconds = test_now.nanoseconds - std.time.ns_per_s }, &scratch, &verified));
+    // A leeway forgives a proof from the future as far as it goes, and no second more.
+    var forgiving = expected;
+    forgiving.leeway = .fromSeconds(5);
+    try verifyProof(testing.io, text, forgiving, .{ .nanoseconds = test_now.nanoseconds - 5 * std.time.ns_per_s }, &scratch, &verified);
+    try expect.failure(error.TooOld, verifyProof(testing.io, text, forgiving, .{ .nanoseconds = test_now.nanoseconds - 6 * std.time.ns_per_s }, &scratch, &verified));
     try expect.failure(error.AlgorithmNotAllowed, verifyProof(testing.io, text, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = "https://server.example.com/token" }, test_now, &scratch, &verified));
 }
 
