@@ -196,12 +196,13 @@ test "a session keeps each server's nonce and signs proofs the server verifies" 
     try testing.expectEqualStrings("DPoP at-1", h.authorization.expose());
     var scratch: [4096]u8 = undefined;
     var verified: proofs.Verified = undefined;
-    try proofs.verifyProof(io, h.dpop, .{ .algorithms = &.{.eddsa}, .htm = "GET", .htu = "https://rs.example/mcp", .access_token = "at-1", .nonce = "n-rs" }, std.Io.Clock.real.now(io), &scratch, &verified);
+    // The system may set its clock back between a proof and its check.
+    try proofs.verifyProof(io, h.dpop, .{ .algorithms = &.{.eddsa}, .htm = "GET", .htu = "https://rs.example/mcp", .access_token = "at-1", .nonce = "n-rs", .leeway = .fromSeconds(5) }, std.Io.Clock.real.now(io), &scratch, &verified);
     try expect.equalSlices(u8, &session.thumbprint(), &verified.thumbprint);
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try session.proof(gpa, io, &out.writer, "POST", "https://as.example/token", null);
-    try proofs.verifyProof(io, out.written(), .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://as.example/token", .nonce = "n-2" }, std.Io.Clock.real.now(io), &scratch, &verified);
+    try proofs.verifyProof(io, out.written(), .{ .algorithms = &.{.eddsa}, .htm = "POST", .htu = "https://as.example/token", .nonce = "n-2", .leeway = .fromSeconds(5) }, std.Io.Clock.real.now(io), &scratch, &verified);
     var bearer = try token.TokenSet.init(gpa, .{ .access_token = "at-2" });
     defer bearer.deinit();
     try expect.failure(error.NotBound, session.headers(gpa, io, "GET", "https://rs.example/mcp", &bearer));

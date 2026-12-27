@@ -74,6 +74,8 @@ test "a token is verified once, and its scopes are asked for any number of times
         .issuer = "https://as.example",
         .resource = resource,
         .dpop = .{ .algorithms = &.{.es256}, .replay = &replay.replay },
+        // The system may set its clock back between a proof and its check.
+        .leeway = .fromSeconds(5),
     };
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();

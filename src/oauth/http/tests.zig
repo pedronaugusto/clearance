@@ -17,6 +17,10 @@ const ed25519_der_prefix = "302e020100300506032b657004220420";
 const ed25519_d = "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A";
 const ed25519_x = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
 
+/// Seconds: how much earlier than now a test's token says it was issued, and how far ahead a check of a
+/// proof made just before lets it be. The system may set its clock back between the two readings.
+const set_back = 5;
+
 /// An authorization server and a protected resource's metadata, serving on
 /// 127.0.0.1 from a task of its own. What it saw and how often it was asked
 /// are kept for the tests to check.
@@ -335,7 +339,7 @@ const Provider = struct {
             .aud = field(arena, body, "audience") orelse "",
             .client_id = client_id,
             .jti = "jag-1",
-            .iat = now,
+            .iat = now - set_back,
             .exp = now + 300,
             .resource = field(arena, body, "resource") orelse "",
             .scope = if (scope.written().len == 0) null else scope.written(),
@@ -389,7 +393,7 @@ const Provider = struct {
         const verified = try arena.create(clearance.dpop.Verified);
         const htu = try std.mem.concat(arena, u8, &.{ p.base, "/token" });
         const now = Io.Clock.real.now(io);
-        clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{ .es256, .eddsa }, .htm = "POST", .htu = htu, .nonce = "as-nonce-1" }, now, scratch, verified) catch |err| {
+        clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{ .es256, .eddsa }, .htm = "POST", .htu = htu, .nonce = "as-nonce-1", .leeway = .fromSeconds(set_back) }, now, scratch, verified) catch |err| {
             if (err != error.UseNonce) return refuse(io, response, "invalid_dpop_proof");
             try response.header("DPoP-Nonce", "as-nonce-1");
             return refuse(io, response, "use_dpop_nonce");
@@ -431,7 +435,7 @@ const Provider = struct {
             const scratch = try arena.alloc(u8, clearance.jws.scratchLength(proof.len));
             const verified = try arena.create(clearance.dpop.Verified);
             const htu = try std.mem.concat(arena, u8, &.{ p.base, "/userinfo" });
-            if (clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{.es256}, .htm = "GET", .htu = htu, .access_token = "dpop-ui", .nonce = "ui-nonce" }, Io.Clock.real.now(io), scratch, verified)) {
+            if (clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{.es256}, .htm = "GET", .htu = htu, .access_token = "dpop-ui", .nonce = "ui-nonce", .leeway = .fromSeconds(set_back) }, Io.Clock.real.now(io), scratch, verified)) {
                 return response.send(io, "{\"sub\":\"u1\",\"name\":\"Jane Doe\"}");
             } else |_| {
                 response.status = .unauthorized;
@@ -836,6 +840,7 @@ test "DPoP: the server's nonce learned and sent again, a bound token, its proof 
         .issuer = "https://as.example",
         .resource = "https://rs.example/mcp",
         .dpop = .{ .algorithms = &.{ .es256, .eddsa }, .replay = &replay.replay },
+        .leeway = .fromSeconds(set_back),
     };
     const target = "https://rs.example/mcp";
     var h = try session.headers(gpa, io, "GET", target, set);
@@ -1519,7 +1524,7 @@ test "a resource server's bearer check: JWT access tokens with the key set, or i
     var token: std.Io.Writer.Allocating = .init(gpa);
     defer token.deinit();
     try token.writer.writeAll("Bearer ");
-    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://rs.example/mcp", .sub = "u1", .client_id = "app", .scope = "mcp files:read", .exp = now + 600, .iat = now, .jti = "j1" });
+    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://rs.example/mcp", .sub = "u1", .client_id = "app", .scope = "mcp files:read", .exp = now + 600, .iat = now - set_back, .jti = "j1" });
 
     const allowed = try verifier.check(io, &http, arena, .{ .authorization = token.written() }, &.{"files:read"});
     try testing.expectEqualStrings("u1", allowed.allowed.subject.?);
@@ -1542,7 +1547,7 @@ test "a resource server's bearer check: JWT access tokens with the key set, or i
     // A token for another resource is refused here, as is a forged one.
     token.clearRetainingCapacity();
     try token.writer.writeAll("Bearer ");
-    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://other.example", .sub = "u1", .client_id = "app", .exp = now + 600, .iat = now, .jti = "j2" });
+    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://other.example", .sub = "u1", .client_id = "app", .exp = now + 600, .iat = now - set_back, .jti = "j2" });
     const elsewhere = (try verifier.check(io, &http, arena, .{ .authorization = token.written() }, &.{})).refused;
     try expect.equal(oauth.errors.Code.invalid_token, elsewhere.challenge.@"error".?);
     try testing.expectEqualStrings("audience", elsewhere.challenge.error_description.?);
@@ -1560,7 +1565,7 @@ test "a resource server's bearer check: JWT access tokens with the key set, or i
     try clearance.base64url.encode(&x5t_w, &x5t);
     token.clearRetainingCapacity();
     try token.writer.writeAll("Bearer ");
-    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://rs.example/mcp", .sub = "u1", .client_id = "app", .exp = now + 600, .iat = now, .jti = "j3", .cnf = .{ .@"x5t#S256" = @as([]const u8, &x5t_text) } });
+    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://rs.example/mcp", .sub = "u1", .client_id = "app", .exp = now + 600, .iat = now - set_back, .jti = "j3", .cnf = .{ .@"x5t#S256" = @as([]const u8, &x5t_text) } });
     _ = (try verifier.check(io, &http, arena, .{ .authorization = token.written(), .client_certificate = certificate }, &.{})).allowed;
     const other_certificate = (try verifier.check(io, &http, arena, .{ .authorization = token.written(), .client_certificate = "another" }, &.{})).refused;
     try testing.expectEqualStrings("binding", other_certificate.challenge.error_description.?);
@@ -1568,7 +1573,7 @@ test "a resource server's bearer check: JWT access tokens with the key set, or i
     try testing.expectEqualStrings("binding", no_certificate.challenge.error_description.?);
     token.clearRetainingCapacity();
     try token.writer.writeAll("Bearer ");
-    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://rs.example/mcp", .sub = "u1", .client_id = "app", .exp = now + 600, .iat = now, .jti = "j4" });
+    try signClaims(gpa, io, &token.writer, "k1", .{ .iss = "https://as.example", .aud = "https://rs.example/mcp", .sub = "u1", .client_id = "app", .exp = now + 600, .iat = now - set_back, .jti = "j4" });
     _ = (try verifier.check(io, &http, arena, .{ .authorization = token.written(), .client_certificate = certificate }, &.{})).allowed;
 
     // Introspection: the provider answers for the token `good`, naming its
@@ -1606,7 +1611,7 @@ test "an ID token from the code flow: the flow's nonce and the access token's ha
     _ = try std.base64.url_safe_no_pad.Decoder.decode(der[16..48], ed25519_d);
     const key = try cloak.PrivateKey.parse(testing.allocator, &der, .{});
     defer key.deinit();
-    try clearance.jwt.sign(testing.allocator, io, &id.writer, .{ .kid = "k1" }, .{ .iss = "https://op.example", .sub = "u1", .aud = "app", .nonce = @as([]const u8, &flow.nonce.?), .at_hash = at_hash, .exp = now + 600, .iat = now }, .{ .private = .{ .alg = .eddsa, .key = key } });
+    try clearance.jwt.sign(testing.allocator, io, &id.writer, .{ .kid = "k1" }, .{ .iss = "https://op.example", .sub = "u1", .aud = "app", .nonce = @as([]const u8, &flow.nonce.?), .at_hash = at_hash, .exp = now + 600, .iat = now - set_back }, .{ .private = .{ .alg = .eddsa, .key = key } });
     var set = try oauth.TokenSet.init(testing.allocator, .{ .access_token = "at", .id_token = id.written() });
     defer set.deinit();
     var keys = try clearance.jwk.KeySet.parse(testing.allocator, "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"k1\",\"x\":\"" ++ ed25519_x ++ "\"}", .{});

@@ -97,7 +97,8 @@ const Recorder = struct {
         if (request.headers.get("dpop")) |proof| {
             const verified = try arena.create(clearance.dpop.Verified);
             const htu = try std.mem.concat(arena, u8, &.{ r.base, request.path });
-            try clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = htu }, Io.Clock.real.now(io), try arena.alloc(u8, clearance.jws.scratchLength(proof.len)), verified);
+            // The system may set its clock back between the client's proof and this check.
+            try clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = htu, .leeway = .fromSeconds(5) }, Io.Clock.real.now(io), try arena.alloc(u8, clearance.jws.scratchLength(proof.len)), verified);
             one.thumbprint = verified.thumbprint;
         }
         {
