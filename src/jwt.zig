@@ -126,7 +126,7 @@ pub const VerifyError = jws.VerifyError || error{
     WrongSubject,
     Expired,
     NotYetValid,
-    /// `iat` is older than `max_age`, or in the future.
+    /// With a `max_age`: `iat` is older than that, or in the future.
     TooOld,
     /// A claim the validation requires is absent.
     MissingClaim,
