@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - `oauth.FreshOptions.unsaved` is gone, and `oauth.FreshOptions` has the new fields `wait` and `refused`. A renewed set the store fails to save stays with the `oauth.Refresher`, which saves it at the next `fresh` of its key. Migration: drop the field; call `fresh` again once the store works.
+- `oauth.token.Grant` (and its tag) has the new member `other`. Migration: a `switch` over it takes another prong.
 
 ### Added
 
@@ -22,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.bearer.Verifier.verifyClaims`: the claims of the caller's type beside the principal, from a JWT or an introspection answer; `oauth.introspection.Introspection.json` is the whole answer, and `access_token.Verified` has the token's `payload`. `jwt.decode` reads a verified token's claims into a type.
 - `oauth.ResourceClient`: requests to one protected resource with a store's token on them, as Bearer or with a DPoP proof. The token is renewed when it is about to expire and once when the resource answers 401, one renewal for all tasks; it goes to no other origin, and no redirect is followed with it.
 - `oauth.FreshOptions.wait`: how long a task waits for another's renewal. `oauth.FreshOptions.refused`: an access token the resource refused, renewed before its time.
+- `oauth.token.Grant.other`: a grant of any type, with its own parameters, for `oauth.requestToken`: sent with the client's credentials and DPoP proof, and its answer read, as every grant's is.
 
 ### Changed
 

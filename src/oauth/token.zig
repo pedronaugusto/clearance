@@ -48,6 +48,15 @@ pub const Grant = union(enum) {
     device_code: struct {
         device_code: []const u8,
     },
+    /// A grant clearance has no member for (RFC 6749 §4.5): a server's own,
+    /// or an extension's. It is sent, and its answer read, as the others are.
+    other: struct {
+        /// The type's absolute URI.
+        grant_type: []const u8,
+        /// The grant's own parameters, `scope` among them, in this order. The
+        /// client's and `RequestOptions`' are added to them.
+        parameters: []const form.Pair = &.{},
+    },
 
     /// The grant type it is sent as.
     pub fn typeName(g: Grant) []const u8 {
@@ -58,6 +67,7 @@ pub const Grant = union(enum) {
             .token_exchange => exchange.grant_type,
             .jwt_bearer => jwt_bearer_grant_type,
             .device_code => device.grant_type,
+            .other => |o| o.grant_type,
         };
     }
 };
@@ -76,8 +86,13 @@ pub const RequestOptions = struct {
 /// sends no client at all (a JWT-bearer grant whose assertion is the only
 /// credential, RFC 7521 §4.1).
 pub fn request(gpa: std.mem.Allocator, io: std.Io, client: ?client_auth.Client, grant: Grant, options: RequestOptions, context: client_auth.Context) client_auth.Error!client_auth.FormRequest {
-    // A grant's own fields are at most six (a token exchange's, with its type).
-    var pairs: client_auth.Fields = try .init(gpa, 6 + options.resources.len + options.extra.len);
+    // A grant's own fields are at most six (a token exchange's, with its type),
+    // or the type and what the caller gives.
+    const own = switch (grant) {
+        .other => |o| 1 + o.parameters.len,
+        else => 6,
+    };
+    var pairs: client_auth.Fields = try .init(gpa, own + options.resources.len + options.extra.len);
     defer pairs.deinit(gpa);
     pairs.add(&.{.{ .name = "grant_type", .value = grant.typeName() }});
     switch (grant) {
@@ -105,6 +120,7 @@ pub fn request(gpa: std.mem.Allocator, io: std.Io, client: ?client_auth.Client, 
             if (g.scope) |scope| pairs.add(&.{.{ .name = "scope", .value = scope }});
         },
         .device_code => |g| pairs.add(&.{.{ .name = "device_code", .value = g.device_code }}),
+        .other => |g| pairs.add(g.parameters),
     }
     for (options.resources) |resource| pairs.add(&.{.{ .name = "resource", .value = resource }});
     pairs.add(options.extra);
@@ -375,6 +391,24 @@ test "each grant's request" {
     defer bearer.deinit();
     try testing.expectEqualStrings("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=eyJ.w.s", bearer.body.expose());
     try expect.equal(@as(?aegis.SecretBytes, null), bearer.authorization);
+}
+
+test "a grant of any type is sent with its own parameters, the client's credentials and the resources" {
+    // RFC 7522 §4's SAML assertion grant, its assertion shortened as there.
+    var saml = try request(testing.allocator, testing.io, .{ .id = "c", .credentials = .{ .client_secret_post = "s" } }, .{ .other = .{
+        .grant_type = "urn:ietf:params:oauth:grant-type:saml2-bearer",
+        .parameters = &.{ .{ .name = "assertion", .value = "PHNhbWxwOl" }, .{ .name = "scope", .value = "a b" } },
+    } }, .{ .resources = &.{"https://rs.example"}, .extra = &.{.{ .name = "x", .value = "1" }} }, ctx);
+    defer saml.deinit();
+    try testing.expectEqualStrings("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Asaml2-bearer&assertion=PHNhbWxwOl&scope=a+b&resource=https%3A%2F%2Frs.example&x=1&client_id=c&client_secret=s", saml.body.expose());
+    // More than any grant of clearance's own has, and none at all.
+    const many: [9]form.Pair = @splat(.{ .name = "p", .value = "v" });
+    var long = try request(testing.allocator, testing.io, null, .{ .other = .{ .grant_type = "https://as.example/grant", .parameters = &many } }, .{}, ctx);
+    defer long.deinit();
+    try testing.expectEqualStrings("grant_type=https%3A%2F%2Fas.example%2Fgrant&p=v&p=v&p=v&p=v&p=v&p=v&p=v&p=v&p=v", long.body.expose());
+    var bare = try request(testing.allocator, testing.io, null, .{ .other = .{ .grant_type = "g" } }, .{}, ctx);
+    defer bare.deinit();
+    try testing.expectEqualStrings("grant_type=g", bare.body.expose());
 }
 
 test "a token response is read into a set: expiry from now, Bearer in any case, scope and refresh token carried" {
