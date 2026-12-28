@@ -196,37 +196,51 @@ pub fn postFormFor(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, tar
         headers[count] = .{ .name = "DPoP", .value = proof };
         count += 1;
     }
-    return post(gpa, io, http, target, headers[0..count], request.body.expose(), limit, options);
+    return sendSecret(gpa, io, http, .post, target, headers[0..count], request.body.expose(), limit, options);
 }
 
 /// POSTs the JSON `body` to `target`, with `bearer` as the `Authorization`
 /// when given (an initial access token, RFC 7591 §3), the answer read into
 /// wiped memory.
 pub fn postJson(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, body: []const u8, bearer: ?[]const u8, limit: Bytes, options: Options) Error!SecretAnswer {
+    return sendJson(gpa, io, http, .post, target, body, bearer, limit, options);
+}
+
+/// `postJson` with another method, and with no body for one that has none
+/// (`GET`, `DELETE`).
+pub fn sendJson(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, method: uplink.Method, target: []const u8, body: ?[]const u8, bearer: ?[]const u8, limit: Bytes, options: Options) Error!SecretAnswer {
     var authorization: ?aegis.SecretBytes = null;
     defer if (authorization) |*a| a.deinit(gpa);
     var headers: [3]uplink.Header = .{
-        .{ .name = "Content-Type", .value = "application/json" },
         .{ .name = "Accept", .value = "application/json" },
         undefined,
+        undefined,
     };
-    var count: usize = 2;
+    var count: usize = 1;
+    if (body != null) {
+        headers[count] = .{ .name = "Content-Type", .value = "application/json" };
+        count += 1;
+    }
     if (bearer) |token| {
         authorization = try bearerValue(gpa, token);
-        headers[2] = .{ .name = "Authorization", .value = authorization.?.expose() };
-        count = 3;
+        headers[count] = .{ .name = "Authorization", .value = authorization.?.expose() };
+        count += 1;
     }
-    return post(gpa, io, http, target, headers[0..count], body, limit, options);
+    return sendSecret(gpa, io, http, method, target, headers[0..count], body, limit, options);
 }
 
-fn post(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, headers: []const uplink.Header, body: []const u8, limit: Bytes, options: Options) Error!SecretAnswer {
+fn sendSecret(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, method: uplink.Method, target: []const u8, headers: []const uplink.Header, body: ?[]const u8, limit: Bytes, options: Options) Error!SecretAnswer {
     _ = options.rules().endpoint(target) catch return error.InvalidEndpoint;
     var response = try send(http, io, .{
-        .method = .post,
+        .method = method,
         .url = target,
         .headers = headers,
-        .body = .{ .bytes = body },
+        .body = if (body) |bytes| .{ .bytes = bytes } else .none,
         .redirects = .none,
+        // The answer to a registration's read or change may hold a token that
+        // ended the one sent, so these are not sent again as their methods
+        // would let them be. A POST is by the client's own rule.
+        .retries = if (method.eql(.post)) null else uplink.Retries.none,
         .timeout = options.timeout,
         .diagnostics = options.diagnostics,
     });

@@ -851,3 +851,52 @@ pub fn register(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server
     defer answer.deinit();
     return registration.readResponse(gpa, answer.status, answer.body.expose(), .{ .max_bytes = options.max_bytes });
 }
+
+/// How a registration is read, changed or deleted, and the longest answer read.
+pub const ManageOptions = struct {
+    max_bytes: fetch.Bytes = .literal("64KiB"),
+    fetch: fetch.Options = .{},
+};
+
+pub const ReadRegistrationError = fetch.Error || registration.ReadError;
+pub const UpdateRegistrationError = ReadRegistrationError || registration.WriteError;
+pub const DeleteRegistrationError = fetch.Error || error{UnexpectedStatus};
+
+/// The registration as the server has it now (RFC 7592 §2.1). The answer may
+/// bring a new secret or a new token (§3), which end `managed`'s: keep what
+/// this returns in its place. A cancel after the request has left may lose
+/// them.
+pub fn readRegistration(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, managed: registration.Managed, options: ManageOptions) ReadRegistrationError!registration.Response {
+    var answer = try fetch.sendJson(gpa, io, http, .get, managed.client_uri, null, managed.access_token, options.max_bytes, options.fetch);
+    defer answer.deinit();
+    return registration.readManaged(gpa, answer.status, answer.body.expose(), .{ .max_bytes = options.max_bytes, .previous = managed });
+}
+
+/// Has the server replace the registration with `client_metadata` (RFC 7592
+/// §2.2): all of it, for the server may take what is left out as deleted.
+/// Start from `Registration.metadata` to change one member. The server may
+/// register something else than was asked, and what it returns is as for
+/// `readRegistration`.
+pub fn updateRegistration(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, managed: registration.Managed, client_metadata: registration.ClientMetadata, options: ManageOptions) UpdateRegistrationError!registration.Response {
+    // It holds the client's secret.
+    var body = aegis.SecretBytes.init(gpa, 1024) catch return error.OutOfMemory;
+    defer body.deinit(gpa);
+    var w: aegis.SecretBytes.Writer = .init(&body, gpa);
+    registration.writeUpdate(gpa, &w.interface, managed, client_metadata) catch |err| return switch (err) {
+        error.WriteFailed, error.OutOfMemory => error.OutOfMemory,
+        error.InvalidMetadata => error.InvalidMetadata,
+    };
+    w.interface.flush() catch return error.OutOfMemory;
+    var answer = try fetch.sendJson(gpa, io, http, .put, managed.client_uri, body.expose(), managed.access_token, options.max_bytes, options.fetch);
+    defer answer.deinit();
+    return registration.readManaged(gpa, answer.status, answer.body.expose(), .{ .max_bytes = options.max_bytes, .previous = managed });
+}
+
+/// Deletes the client (RFC 7592 §2.3): its id, its secret and its tokens are
+/// good no more. A server that does not let clients do so answers 405, which
+/// is `UnexpectedStatus`.
+pub fn deleteRegistration(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, managed: registration.Managed, options: ManageOptions) DeleteRegistrationError!registration.Deletion {
+    var answer = try fetch.sendJson(gpa, io, http, .delete, managed.client_uri, null, managed.access_token, options.max_bytes, options.fetch);
+    defer answer.deinit();
+    return registration.readDeletion(answer.status, answer.body.expose(), .{ .max_bytes = options.max_bytes });
+}

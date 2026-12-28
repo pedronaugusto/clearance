@@ -15,6 +15,8 @@ const private_jwk = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub
 /// One request as the server saw it.
 const Seen = struct {
     path: oauth.errors.Text(32) = .{},
+    method: oauth.errors.Text(8) = .{},
+    authorization: oauth.errors.Text(64) = .{},
     body: oauth.errors.Text(2048) = .{},
     /// The key the request's DPoP proof was made with; null without one.
     thumbprint: ?[32]u8 = null,
@@ -93,7 +95,7 @@ const Recorder = struct {
         var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
-        var one: Seen = .{ .path = .init(request.path), .body = .init(try request.collect(arena, io, .limited(2048))) };
+        var one: Seen = .{ .path = .init(request.path), .method = .init(request.method.name), .authorization = .init(request.headers.get("authorization") orelse ""), .body = .init(try request.collect(arena, io, .limited(2048))) };
         if (request.headers.get("dpop")) |proof| {
             const verified = try arena.create(clearance.dpop.Verified);
             const htu = try std.mem.concat(arena, u8, &.{ r.base, request.path });
@@ -110,6 +112,14 @@ const Recorder = struct {
         if (std.mem.eql(u8, request.path, "/par")) {
             response.status = .created;
             return response.send(io, "{\"request_uri\":\"urn:ietf:params:oauth:request_uri:p1\",\"expires_in\":60}");
+        }
+        if (std.mem.eql(u8, request.path, "/register/c1")) {
+            if (std.mem.eql(u8, request.method.name, "DELETE")) {
+                response.status = .no_content;
+                return response.send(io, "");
+            }
+            // A changed registration comes with a new token.
+            return response.send(io, if (std.mem.eql(u8, request.method.name, "PUT")) "{\"client_id\":\"c1\",\"client_name\":\"New\",\"registration_access_token\":\"rt-2\"}" else "{\"client_id\":\"c1\",\"client_name\":\"Old\"}");
         }
         if (std.mem.eql(u8, request.path, "/device"))
             return response.send(io, "{\"device_code\":\"dc-1\",\"user_code\":\"WDJB-MJHT\",\"verification_uri\":\"https://as.example/activate\",\"expires_in\":600,\"interval\":1}");
@@ -302,4 +312,46 @@ test "a sign-in asked for with a max_age holds the ID token's auth_time to the r
         const result = flow.verifyIdToken(void, &set, &.{private.public}, &.{.es256}, now, &scratch);
         if (case.err) |err| try expect.failure(err, result) else _ = try result;
     }
+}
+
+test "a registration is read, changed and deleted at its own URL, with its own token" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var r: Recorder = undefined;
+    try r.start(io);
+    defer r.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var buffer: [80]u8 = undefined;
+    const managed: oauth.registration.Managed = .{ .client_id = "c1", .client_secret = "s1", .client_uri = try std.mem.print(&buffer, "{s}/register/c1", .{r.base}), .access_token = "rt-1" };
+
+    var read = try oauth.readRegistration(gpa, io, &http, managed, .{});
+    defer read.registered.deinit();
+    var seen = r.seen(io);
+    try testing.expectEqualStrings("GET", seen.method.slice());
+    try testing.expectEqualStrings("Bearer rt-1", seen.authorization.slice());
+    try testing.expectEqualStrings("", seen.body.slice());
+
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var change = try read.registered.metadata(arena.allocator());
+    try testing.expectEqualStrings("Old", change.client_name.?);
+    change.client_name = "New";
+    var updated = try oauth.updateRegistration(gpa, io, &http, read.registered.managed().?, change, .{});
+    defer updated.registered.deinit();
+    seen = r.seen(io);
+    try testing.expectEqualStrings("PUT", seen.method.slice());
+    try testing.expectEqualStrings("{\"client_name\":\"New\",\"client_id\":\"c1\",\"client_secret\":\"s1\"}", seen.body.slice());
+
+    // The new token is the one that is good now; the secret, unsaid, stayed.
+    const now = updated.registered.managed().?;
+    try testing.expectEqualStrings("s1", now.client_secret.?);
+    try testing.expect(try oauth.deleteRegistration(gpa, io, &http, now, .{}) == .deleted);
+    seen = r.seen(io);
+    try testing.expectEqualStrings("DELETE", seen.method.slice());
+    try testing.expectEqualStrings("Bearer rt-2", seen.authorization.slice());
+
+    var elsewhere = managed;
+    elsewhere.client_uri = "http://as.example/register/c1";
+    try expect.failure(error.InvalidEndpoint, oauth.readRegistration(gpa, io, &http, elsewhere, .{}));
 }

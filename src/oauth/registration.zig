@@ -1,6 +1,7 @@
 //! A client's metadata, sent to register it (RFC 7591) or published at its
 //! client ID's URL (draft-ietf-oauth-client-id-metadata-document), and the
-//! registration endpoint's answer read.
+//! registration endpoint's answer read. A registered client's registration
+//! is then read, changed and deleted at its own URL (RFC 7592).
 const std = @import("std");
 const aegis = @import("aegis");
 const strand = @import("strand");
@@ -108,6 +109,35 @@ pub fn writeDocument(gpa: std.mem.Allocator, w: *std.Io.Writer, client_id: []con
     try open.close();
 }
 
+/// A registration to read, change or delete: what its answer said of itself
+/// (`Registration.managed`), borrowed.
+pub const Managed = struct {
+    client_id: []const u8,
+    client_secret: ?[]const u8 = null,
+    /// `registration_client_uri`: where this client's registration is.
+    client_uri: []const u8,
+    /// `registration_access_token`: good for this registration alone.
+    access_token: []const u8,
+};
+
+/// Writes the body of a change (RFC 7592 §2.2): `metadata` whole, with the
+/// client's id and secret. What it leaves out the server may take as deleted.
+/// `gpa` is as `writeRequest` takes it.
+pub fn writeUpdate(gpa: std.mem.Allocator, w: *std.Io.Writer, managed: Managed, metadata: ClientMetadata) WriteError!void {
+    return withIdentity(gpa, w, managed, metadata) catch |err| switch (err) {
+        error.WriteFailed => error.WriteFailed,
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidMetadata,
+    };
+}
+
+fn withIdentity(gpa: std.mem.Allocator, w: *std.Io.Writer, managed: Managed, metadata: ClientMetadata) !void {
+    var open = try strand.json.writeObjectOpen(w, metadata, .{ .gpa = gpa, .nulls = .omit });
+    try open.member("client_id", managed.client_id);
+    if (managed.client_secret) |secret| try open.member("client_secret", secret);
+    try open.close();
+}
+
 /// A registered client (RFC 7591 §3.2.1): its id and secret, owned. The
 /// secret and the registration access token live in memory `deinit` wipes.
 pub const Registration = struct {
@@ -128,10 +158,33 @@ pub const Registration = struct {
     redirect_uris: ?[]const []const u8 = null,
     grant_types: ?[]const []const u8 = null,
     scope: ?[]const u8 = null,
+    /// The whole answer, one JSON object as the server wrote it.
+    json: []const u8 = "",
     /// Private: holds every string above.
     storage: aegis.SecretBytes,
     /// What the secret bytes were allocated with, which frees them.
     gpa: std.mem.Allocator,
+
+    /// The registration as something to read, change or delete (RFC 7592);
+    /// null when the server gave no URL or no token for it.
+    pub fn managed(r: *const Registration) ?Managed {
+        return .{
+            .client_id = r.client_id,
+            .client_secret = r.client_secret,
+            .client_uri = r.registration_client_uri orelse return null,
+            .access_token = r.registration_access_token orelse return null,
+        };
+    }
+
+    /// Everything the server registered that `ClientMetadata` has a member
+    /// for: what a change starts from. Strings live in `arena`.
+    pub fn metadata(r: *const Registration, arena: std.mem.Allocator) error{ InvalidResponse, OutOfMemory }!ClientMetadata {
+        const owned = try arena.dupe(u8, r.json);
+        return strand.json.parseLeaky(ClientMetadata, arena, owned, .{ .ignore_unknown_fields = true, .limits = .{ .depth = 32 } }) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.InvalidResponse,
+        };
+    }
 
     pub fn deinit(r: *Registration) void {
         r.storage.deinit(r.gpa);
@@ -159,8 +212,8 @@ pub const Response = union(enum) {
 
 pub const ReadError = error{
     TooLarge,
-    /// A success that is not a registration: no `client_id`, a member of the
-    /// wrong type or twice.
+    /// A success that is not a registration: no `client_id`, or another than
+    /// `ReadOptions.previous`'s; a member of the wrong type or twice.
     InvalidResponse,
     /// Neither a success nor an OAuth error body.
     UnexpectedStatus,
@@ -168,6 +221,10 @@ pub const ReadError = error{
 
 pub const ReadOptions = struct {
     max_bytes: aegis.units.Bytes(usize) = .literal("64KiB"),
+    /// The registration read or changed (RFC 7592 §3): the answer must be
+    /// about its client. An answer may bring a new secret, URL or token,
+    /// which end the old ones; one it leaves out is kept from here.
+    previous: ?Managed = null,
 };
 
 /// Reads the registration endpoint's answer: 201 (or any 2xx) as a
@@ -180,21 +237,66 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
     }
     // The body is copied into wiped memory and parsed there, so every string,
     // the secret among them, lives in it.
-    const capacity = body.len * 3 + 4096;
+    const kept = if (options.previous) |p| p.client_uri.len + p.access_token.len + (if (p.client_secret) |s| s.len else 0) else 0;
+    const capacity = body.len * 3 + 4096 + kept;
     var storage = aegis.SecretBytes.init(gpa, capacity) catch return error.OutOfMemory;
     errdefer storage.deinit(gpa);
     // glint-ignore: Z026 -- the capacity was just allocated at this length
     storage.resizeWithinCapacity(capacity) catch unreachable;
     const bytes = storage.exposeMut();
     @memcpy(bytes[0..body.len], body);
-    var fixed: std.heap.FixedBufferAllocator = .init(bytes[body.len..]);
+    var fixed: std.heap.FixedBufferAllocator = .init(bytes[body.len .. bytes.len - kept]);
     const wire = strand.json.parseLeaky(Wire, fixed.allocator(), bytes[0..body.len], .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } }) catch return error.InvalidResponse;
     if (wire.client_id.len == 0) return error.InvalidResponse;
-    var r: Registration = .{ .client_id = wire.client_id, .storage = storage, .gpa = gpa };
+    var r: Registration = .{ .client_id = wire.client_id, .json = bytes[0..body.len], .storage = storage, .gpa = gpa };
     inline for (@typeInfo(Wire).@"struct".field_names) |name| {
         if (comptime !std.mem.eql(u8, name, "client_id")) @field(r, name) = @field(wire, name);
     }
+    if (options.previous) |p| {
+        if (!std.mem.eql(u8, r.client_id, p.client_id)) return error.InvalidResponse;
+        var rest = bytes[bytes.len - kept ..];
+        inline for (.{ "registration_client_uri", "registration_access_token", "client_secret" }, .{ "client_uri", "access_token", "client_secret" }) |name, from| {
+            const old: ?[]const u8 = @field(p, from);
+            if (old) |text| {
+                @memcpy(rest[0..text.len], text);
+                if (@field(r, name) == null) @field(r, name) = rest[0..text.len];
+                rest = rest[text.len..];
+            }
+        }
+    }
     return .{ .registered = r };
+}
+
+/// What a deletion was answered with (RFC 7592 §2.3).
+pub const Deletion = union(enum) {
+    /// The client is gone, with its secret and its tokens.
+    deleted,
+    refused: errors.ErrorResponse,
+};
+
+/// Reads the answer to a deletion: any 2xx (§2.3 has it 204) as done, another
+/// status as `readManaged` reads it.
+pub fn readDeletion(status: u16, body: []const u8, options: ReadOptions) error{ TooLarge, UnexpectedStatus }!Deletion {
+    if (options.max_bytes.compare(.fromRaw(body.len)) == .lt) return error.TooLarge;
+    if (status >= 200 and status <= 299) return .deleted;
+    return .{ .refused = refusedToken(status, body) orelse return error.UnexpectedStatus };
+}
+
+/// `readResponse` for the answer to a read or a change of the registration
+/// `options.previous`. A 401 is a refusal though it has no body: the token
+/// is not good, or the client is there no more (RFC 7592 §2.1, §2.2).
+pub fn readManaged(gpa: std.mem.Allocator, status: u16, body: []const u8, options: ReadOptions) ReadError!Response {
+    if (options.max_bytes.compare(.fromRaw(body.len)) == .lt) return error.TooLarge;
+    if (status == 401) return .{ .refused = refusedToken(status, body) orelse return error.UnexpectedStatus };
+    return readResponse(gpa, status, body, options);
+}
+
+/// The server's error where the body is one, and a bare 401's (RFC 6750
+/// §3.1, said in its `WWW-Authenticate`).
+fn refusedToken(status: u16, body: []const u8) ?errors.ErrorResponse {
+    if (errors.readJson(body)) |e| return e;
+    if (status != 401) return null;
+    return .{ .code = .invalid_token, .name = .init("invalid_token") };
 }
 
 const testing = std.testing;
@@ -276,4 +378,68 @@ test "RFC 7591 §3.2.1's response is read, the secret owned" {
     const refused = try readResponse(testing.allocator, 400, "{\"error\":\"invalid_redirect_uri\",\"error_description\":\"no\"}", .{});
     try expect.equal(errors.Code.invalid_redirect_uri, refused.refused.code);
     try expect.failure(error.UnexpectedStatus, readResponse(testing.allocator, 404, "", .{}));
+}
+
+test "RFC 7592 §2.2's change is the whole registration, the client's id and secret with it" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    const managed: Managed = .{ .client_id = "s6BhdRkqt3", .client_secret = "cf136dc3c1fc93f31185e5885805d", .client_uri = "https://server.example.com/register/s6BhdRkqt3", .access_token = "reg-23410913-abewfq.123483" };
+    const change: ClientMetadata = .{ .redirect_uris = &.{ "https://client.example.org/callback", "https://client.example.org/alt" }, .grant_types = &.{ "authorization_code", "refresh_token" }, .client_name = "My New Example" };
+    try writeUpdate(testing.allocator, &out.writer, managed, change);
+    // Neither the token nor the URL is sent (§2.2).
+    try testing.expectEqualStrings("{\"redirect_uris\":[\"https://client.example.org/callback\",\"https://client.example.org/alt\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"client_name\":\"My New Example\",\"client_id\":\"s6BhdRkqt3\",\"client_secret\":\"cf136dc3c1fc93f31185e5885805d\"}", out.written());
+    out.clearRetainingCapacity();
+    var public = managed;
+    public.client_secret = null;
+    try writeUpdate(testing.allocator, &out.writer, public, .{});
+    try testing.expectEqualStrings("{\"client_id\":\"s6BhdRkqt3\"}", out.written());
+    try expect.failure(error.InvalidMetadata, writeUpdate(testing.allocator, &out.writer, managed, .{ .jwks = .{ .bytes = "{" } }));
+}
+
+test "RFC 7592 §3's answer: a new secret and token taken, what it leaves out kept, another client's refused" {
+    const gpa = testing.allocator;
+    const previous: Managed = .{ .client_id = "s6BhdRkqt3", .client_secret = "old-secret", .client_uri = "https://server.example.com/register/s6BhdRkqt3", .access_token = "old-token" };
+    var rotated = try readManaged(gpa, 200,
+        \\{"registration_access_token":"reg-23410913-abewfq.123483","registration_client_uri":"https://server.example.com/register/s6BhdRkqt3",
+        \\"client_id":"s6BhdRkqt3","client_secret":"cf136dc3c1fc93f31185e5885805d","client_id_issued_at":2893256800,"client_secret_expires_at":2893276800,
+        \\"client_name":"My Example Client","redirect_uris":["https://client.example.org/callback"],"contacts":["ve7jtb@example.org"]}
+    , .{ .previous = previous });
+    defer rotated.registered.deinit();
+    const now = rotated.registered.managed().?;
+    try testing.expectEqualStrings("reg-23410913-abewfq.123483", now.access_token);
+    try testing.expectEqualStrings("cf136dc3c1fc93f31185e5885805d", now.client_secret.?);
+    // What was registered, whole: a change starts from it.
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const registered = try rotated.registered.metadata(arena.allocator());
+    try testing.expectEqualStrings("My Example Client", registered.client_name.?);
+    try testing.expectEqualStrings("ve7jtb@example.org", registered.contacts.?[0]);
+
+    var bare = try readManaged(gpa, 200, "{\"client_id\":\"s6BhdRkqt3\"}", .{ .previous = previous });
+    defer bare.registered.deinit();
+    const kept = bare.registered.managed().?;
+    try testing.expectEqualStrings("old-token", kept.access_token);
+    try testing.expectEqualStrings(previous.client_uri, kept.client_uri);
+    try testing.expectEqualStrings("old-secret", kept.client_secret.?);
+
+    try expect.failure(error.InvalidResponse, readManaged(gpa, 200, "{\"client_id\":\"other\"}", .{ .previous = previous }));
+    try expect.equal(errors.Code.invalid_token, (try readManaged(gpa, 401, "", .{ .previous = previous })).refused.code);
+    try expect.equal(errors.Code.invalid_client_metadata, (try readManaged(gpa, 400, "{\"error\":\"invalid_client_metadata\"}", .{ .previous = previous })).refused.code);
+    try expect.failure(error.UnexpectedStatus, readManaged(gpa, 403, "", .{ .previous = previous }));
+
+    var none = try readResponse(gpa, 201, "{\"client_id\":\"a\",\"registration_client_uri\":\"https://as.example/r/a\"}", .{});
+    defer none.registered.deinit();
+    try testing.expect(none.registered.managed() == null);
+}
+
+test "a deletion is done, refused, or not the server's to do" {
+    try testing.expect(try readDeletion(204, "", .{}) == .deleted);
+    try expect.equal(errors.Code.invalid_token, (try readDeletion(401, "", .{})).refused.code);
+    try expect.failure(error.UnexpectedStatus, readDeletion(405, "", .{}));
+    try expect.failure(error.TooLarge, readDeletion(204, "123", .{ .max_bytes = .literal("2B") }));
+}
+
+test "an answer read against a registration frees what it holds when an allocation fails" {
+    const previous: Managed = .{ .client_id = "a", .client_uri = "https://as.example/r/a", .access_token = "t" };
+    try expect.failure(error.OutOfMemory, readManaged(testing.failing_allocator, 200, "{\"client_id\":\"a\"}", .{ .previous = previous }));
 }

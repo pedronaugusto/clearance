@@ -106,6 +106,14 @@ pub const UserInfoOptions = http_flow.UserInfoOptions;
 pub const UserInfoError = http_flow.UserInfoError;
 /// Dynamic client registration (RFC 7591).
 pub const register = http_flow.register;
+/// A registration read, changed and deleted by its client (RFC 7592).
+pub const readRegistration = http_flow.readRegistration;
+pub const updateRegistration = http_flow.updateRegistration;
+pub const deleteRegistration = http_flow.deleteRegistration;
+pub const ManageOptions = http_flow.ManageOptions;
+pub const ReadRegistrationError = http_flow.ReadRegistrationError;
+pub const UpdateRegistrationError = http_flow.UpdateRegistrationError;
+pub const DeleteRegistrationError = http_flow.DeleteRegistrationError;
 /// The tokens a store keeps, kept fresh for any number of tasks: refreshed
 /// first when they are about to expire, by one task per key.
 pub const Refresher = http.Refresher;
