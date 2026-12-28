@@ -251,6 +251,8 @@ pub const AuthorizationFlow = struct {
     redirect_uri: []const u8,
     scope: ?[]const u8,
     resources: []const []const u8,
+    /// How the answer comes back, which says what `finish` is given.
+    response_mode: ?authorize.ResponseMode,
 
     pub const Begin = struct {
         /// Exactly as registered; a loopback one for a native app (RFC 8252).
@@ -270,6 +272,9 @@ pub const AuthorizationFlow = struct {
         /// `finish` redeems the code with a proof of it. Null asks for bearer
         /// tokens.
         dpop: ?*dpop.Session = null,
+        /// How the answer comes back; null is the redirect's query. The
+        /// metadata's `response_modes_supported` says what the server has.
+        response_mode: ?authorize.ResponseMode = null,
         extra: []const form.Pair = &.{},
         /// Send the parameters as a signed request object (RFC 9101), and
         /// encrypted when its options say: by value from `begin`, pushed
@@ -387,6 +392,7 @@ pub const AuthorizationFlow = struct {
             .redirect_uri = request.redirect_uri,
             .scope = request.scope,
             .resources = request.resources,
+            .response_mode = request.response_mode,
         };
         pkce.random(io, &flow.state);
         if (request.nonce) {
@@ -412,6 +418,7 @@ pub const AuthorizationFlow = struct {
             .resources = request.resources,
             .nonce = if (flow.nonce) |*n| n else null,
             .dpop_jkt = if (flow.dpop != null) jkt else null,
+            .response_mode = request.response_mode,
             .extra = request.extra,
         };
     }
@@ -476,8 +483,17 @@ pub const AuthorizationFlow = struct {
 
     pub const FinishError = TokenError || authorize.CallbackError;
 
+    /// The answer's parameters in what `finish` is given.
+    fn answerIn(flow: *const AuthorizationFlow, redirect: []const u8) []const u8 {
+        // A body is all parameters, a `?` in one of them no start of a query.
+        if (flow.response_mode) |mode| if (mode.posted()) return redirect;
+        return if (std.mem.findScalar(u8, redirect, '?') != null) authorize.queryOf(redirect) else redirect;
+    }
+
     /// Reads `redirect` (the URL the browser was sent back to, or its
-    /// query): `state` checked, then `iss` against the flow's server (RFC
+    /// query; the body of the browser's POST where the request's
+    /// `response_mode` asked for one, which the caller's server bounds):
+    /// `state` checked, then `iss` against the flow's server (RFC
     /// 9207, required when the metadata advertises it), then the code
     /// exchanged with the verifier, by the client that asked for it. A
     /// refusal at either step is `.refused`.
@@ -485,7 +501,7 @@ pub const AuthorizationFlow = struct {
     /// A cancel after the request has left loses the tokens, and the code is
     /// spent: a new sign-in is due.
     pub fn finish(flow: *const AuthorizationFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, redirect: []const u8, options: ExchangeOptions) FinishError!token.Response {
-        const query = if (std.mem.findScalar(u8, redirect, '?') != null) authorize.queryOf(redirect) else redirect;
+        const query = flow.answerIn(redirect);
         // The code is a secret until spent: decoded into wiped memory.
         var scratch = aegis.SecretBytes.init(gpa, query.len) catch return error.OutOfMemory;
         defer scratch.deinit(gpa);

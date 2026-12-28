@@ -28,8 +28,37 @@ pub const Request = struct {
     /// RFC 9449 §10: the thumbprint of the DPoP key the code will be
     /// redeemed with, base64url.
     dpop_jkt: ?[]const u8 = null,
+    /// How the answer comes back; null is the redirect's query.
+    response_mode: ?ResponseMode = null,
     /// Any further parameters (`prompt`, `login_hint`...), written last.
     extra: []const form.Pair = &.{},
+};
+
+/// How the server sends its answer to the `redirect_uri`, where that is not
+/// the redirect's query.
+pub const ResponseMode = enum {
+    /// A page of the server's has the browser POST the answer, form-encoded
+    /// (OAuth 2.0 Form Post Response Mode 1.0 §2): it is in no URL, so in no
+    /// history, log or `Referer`. The body is what `readCallback` reads.
+    ///
+    /// The POST comes from the server's site, so the browser leaves out a
+    /// `SameSite=Lax` or `Strict` cookie: a client that finds the request's
+    /// `state` by a cookie sets that one `SameSite=None; Secure`.
+    form_post,
+
+    /// The value of `response_mode`.
+    pub fn name(m: ResponseMode) []const u8 {
+        return switch (m) {
+            .form_post => "form_post",
+        };
+    }
+
+    /// Whether the answer is a request's body, and no URL's query.
+    pub fn posted(m: ResponseMode) bool {
+        return switch (m) {
+            .form_post => true,
+        };
+    }
 };
 
 pub const WriteError = url.Error || std.Io.Writer.Error;
@@ -85,15 +114,16 @@ pub const Params = struct {
             k -= 1;
             if (k < r.resources.len) return .{ .name = "resource", .value = r.resources[k] };
             k -= r.resources.len;
-            if (k == 0) {
-                if (r.nonce) |nonce| return .{ .name = "nonce", .value = nonce };
-                continue;
+            const optional = [_]struct { []const u8, ?[]const u8 }{
+                .{ "nonce", r.nonce },
+                .{ "dpop_jkt", r.dpop_jkt },
+                .{ "response_mode", if (r.response_mode) |mode| mode.name() else null },
+            };
+            if (k < optional.len) {
+                const name, const value = optional[k];
+                return .{ .name = name, .value = value orelse continue };
             }
-            if (k == 1) {
-                if (r.dpop_jkt) |jkt| return .{ .name = "dpop_jkt", .value = jkt };
-                continue;
-            }
-            k -= 2;
+            k -= optional.len;
             if (k < r.extra.len) return r.extra[k];
             return null;
         }
@@ -177,7 +207,8 @@ pub fn queryOf(redirect: []const u8) []const u8 {
     return redirect[start..end];
 }
 
-/// Reads the redirect's query (`queryOf`): `state` first, then `iss`, then
+/// Reads the redirect's query (`queryOf`), or the body of the POST that
+/// `ResponseMode.form_post` asked for: `state` first, then `iss`, then
 /// the code or the error. `scratch` holds the decoded query; it is at least
 /// as long as the query.
 pub fn readCallback(query: []const u8, expected: Expected, scratch: []u8) CallbackError!Callback {
@@ -234,9 +265,9 @@ test "the authorization URL carries PKCE, the resources and the endpoint's own q
 }
 
 test "the parameters are one list: every member once, in order, client_id left out when asked" {
-    const request: Request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x", .scope = "a", .resources = &.{ "r1", "r2" }, .nonce = "n", .dpop_jkt = "j", .extra = &.{.{ .name = "prompt", .value = "login" }} };
+    const request: Request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x", .scope = "a", .resources = &.{ "r1", "r2" }, .nonce = "n", .dpop_jkt = "j", .response_mode = .form_post, .extra = &.{.{ .name = "prompt", .value = "login" }} };
     var it: Params = .{ .request = request, .client_id = false };
-    const names = [_][]const u8{ "response_type", "redirect_uri", "state", "code_challenge", "code_challenge_method", "scope", "resource", "resource", "nonce", "dpop_jkt", "prompt" };
+    const names = [_][]const u8{ "response_type", "redirect_uri", "state", "code_challenge", "code_challenge_method", "scope", "resource", "resource", "nonce", "dpop_jkt", "response_mode", "prompt" };
     for (names) |n| try std.testing.expectEqualStrings(n, it.next().?.name);
     try expect.equal(@as(?form.Pair, null), it.next());
     var bare: Params = .{ .request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" } };

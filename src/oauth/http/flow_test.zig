@@ -208,3 +208,29 @@ test "an exchange's further parameters are sent with it, beside the request's ow
     try r.seen(io).says("prompt", "login");
     try r.seen(io).says("tenant", "t 1");
 }
+
+test "an answer by form_post is read from the body, held to the same checks" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var r: Recorder = undefined;
+    try r.start(io);
+    defer r.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var url: std.Io.Writer.Allocating = .init(gpa);
+    defer url.deinit();
+    var flow = try oauth.AuthorizationFlow.begin(gpa, io, &r.metadata, .{ .id = "app" }, .{ .redirect_uri = "https://app.example/cb", .response_mode = .form_post }, &url.writer);
+    defer flow.deinit();
+    try testing.expect(std.mem.endsWith(u8, url.written(), "&response_mode=form_post"));
+    // Form Post Response Mode 1.0, Appendix A's body, with this flow's state;
+    // a `?` in it starts no query.
+    var buffer: [256]u8 = undefined;
+    const body = try std.mem.print(&buffer, "x=a?state=1&state={s}&code=c0de", .{&flow.state});
+    var response = try flow.finish(gpa, io, &http, body, .{});
+    defer response.tokens.deinit();
+    try r.seen(io).says("code", "c0de");
+    try expect.failure(error.StateMismatch, flow.finish(gpa, io, &http, "code=c0de&state=other", .{}));
+    // The redirect's URL is no answer to this request.
+    const redirect = try std.mem.print(&buffer, "https://app.example/cb?state={s}&code=c0de", .{&flow.state});
+    try expect.failure(error.StateMismatch, flow.finish(gpa, io, &http, redirect, .{}));
+}
