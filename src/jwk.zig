@@ -1,7 +1,8 @@
 //! JSON Web Keys (RFC 7517, 7518 §6, RFC 8037, RFC 9964): a key or a set read into
 //! `Key`s, each checked as it is read, for signatures or for encryption, a
 //! private key read for signing or decrypting, and thumbprints (RFC 7638,
-//! RFC 9278).
+//! RFC 9278). A key that comes another way is described by its holder
+//! (`About`) and held to the same checks.
 const std = @import("std");
 const aegis = @import("aegis");
 const strand = @import("strand");
@@ -218,6 +219,128 @@ pub const KeySet = struct {
     }
 };
 
+/// What a key's holder says of a key that comes with no JWK members of its
+/// own: one from PEM, DER or a certificate, or one just made. None of it is
+/// ever taken from a token.
+pub const About = struct {
+    /// What the key is for, and its `use` when it is published.
+    purpose: Purpose = .signatures,
+    /// The name tokens call the key by. Null takes the key's thumbprint in
+    /// base64url (RFC 7638), a name anyone who holds the key works out alike.
+    /// A token that names another `kid` is not verified with this key.
+    kid: ?[]const u8 = null,
+    /// The one algorithm the key signs or verifies with; null leaves the
+    /// choice to the verifier's list. An ML-DSA key has its level's whatever
+    /// this says (another is refused), and an RSA key its certificate or
+    /// encoding keeps for PSS needs its `ps` algorithm named here.
+    algorithm: ?Algorithm = null,
+    /// The one key management an encryption key is used with, or null for any
+    /// its kind takes.
+    management: ?KeyManagement = null,
+    /// An RSA modulus shorter than this is refused, and any shorter than 2048
+    /// bits whatever it says.
+    min_rsa_bits: u16 = 2048,
+};
+
+/// Why a described key was refused.
+pub const AboutError = error{
+    /// A kind of key clearance does not use for the purpose: X25519 for
+    /// signatures, Ed25519 or ML-DSA for encryption, a PSS key for
+    /// encryption.
+    UnsupportedKey,
+    /// The algorithm named is not one the key's kind, curve or level can use,
+    /// is of the other purpose, or is missing where the key is for PSS alone.
+    InvalidAlgorithm,
+    /// The numbers make no valid key, or an RSA modulus is too short.
+    InvalidKey,
+} || std.mem.Allocator.Error;
+
+/// `public` described by `about`, its bytes and `kid` in `arena`.
+fn describe(arena: std.mem.Allocator, public: cloak.certificates.certificate.PublicKey, about: About) AboutError!Key {
+    var why: Skip = undefined;
+    const material = judge(public, about.purpose, about.min_rsa_bits, &why) catch |err| switch (err) {
+        error.Skipped => return aboutError(why),
+    };
+    var key: Key = .{ .material = switch (material) {
+        .rsa => |rsa| .{ .rsa = .{ .n = try arena.dupe(u8, rsa.n), .e = try arena.dupe(u8, rsa.e) } },
+        .ec => |ec| .{ .ec = .{ .curve = ec.curve, .point = try arena.dupe(u8, ec.point) } },
+        .okp => |okp| .{ .okp = .{ .curve = okp.curve, .x = try arena.dupe(u8, okp.x) } },
+        .akp => |akp| .{ .akp = .{ .level = akp.level, .public = try arena.dupe(u8, akp.public) } },
+        .hmac => aegis.assert.never("judge makes no secret of a public key"),
+    } };
+    limitTo(&key, about.purpose);
+    switch (about.purpose) {
+        .signatures => {
+            key.use = .sig;
+            if (about.management != null) return error.InvalidAlgorithm;
+            // An ML-DSA key is for its level's algorithm alone (RFC 9964 §3).
+            const implied: ?Algorithm = if (key.material == .akp) .ofMlDsa(key.material.akp.level) else null;
+            if (about.algorithm orelse implied) |alg| bindSignature(&key, alg, &why) catch |err| switch (err) {
+                error.Skipped => return aboutError(why),
+            };
+        },
+        .encryption => {
+            key.use = .enc;
+            if (about.algorithm != null) return error.InvalidAlgorithm;
+            if (about.management) |alg| bindManagement(&key, alg, &why) catch |err| switch (err) {
+                error.Skipped => return aboutError(why),
+            };
+        },
+    }
+    if (public == .rsa and public.rsa.pss_only) try holdToPss(key.alg, public.rsa.pss, about.purpose);
+    key.kid = if (about.kid) |kid| try arena.dupe(u8, kid) else blk: {
+        const text = try arena.alloc(u8, base64url.encodedLength(32));
+        break :blk base64url.encodeInto(text, &thumbprint(key));
+    };
+    return key;
+}
+
+/// An RSA key whose encoding keeps it for RSASSA-PSS (RFC 4055 §1.2) signs
+/// nothing else, and with the hash its parameters name when it has any
+/// (§3.1): a `Key` says so by its `alg`, which the caller must name.
+fn holdToPss(alg: ?Algorithm, parameters: ?cloak.certificates.certificate.Algorithm.Pss, purpose: Purpose) AboutError!void {
+    if (purpose != .signatures) return error.UnsupportedKey;
+    const named = alg orelse return error.InvalidAlgorithm;
+    const pss = switch (named.signature()) {
+        .pss => |pss| pss,
+        else => return error.InvalidAlgorithm,
+    };
+    const only = parameters orelse return;
+    // The key's salt length is the least it allows; JWS's is the hash's (RFC 7518 §3.5).
+    if (only.hash != pss.hash or only.mgf_hash != pss.mgf_hash or only.salt_length > pss.salt_length) return error.InvalidAlgorithm;
+}
+
+fn aboutError(why: Skip) AboutError {
+    return switch (why) {
+        .unsupported => error.UnsupportedKey,
+        .algorithm => error.InvalidAlgorithm,
+        .invalid => error.InvalidKey,
+        .not_for_signatures, .not_for_encryption, .secret, .private, .duplicate => aegis.assert.never("a described key has no members, and is in no set"),
+    };
+}
+
+/// A public key with its bytes, described by its holder. `key` goes where a
+/// key set's do: `&.{public.key}`.
+pub const PublicKey = struct {
+    key: Key,
+    /// Private: owns `key`'s bytes.
+    arena: std.heap.ArenaAllocator,
+
+    /// `public`, a key cloak read, copied and held to what a JWK is held to:
+    /// 2048 bits at least for RSA, a curve and an algorithm of the purpose.
+    pub fn of(gpa: std.mem.Allocator, public: cloak.certificates.certificate.PublicKey, about: About) AboutError!PublicKey {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        errdefer arena.deinit();
+        const key = try describe(arena.allocator(), public, about);
+        return .{ .key = key, .arena = arena };
+    }
+
+    pub fn deinit(public: *PublicKey) void {
+        public.arena.deinit();
+        public.* = undefined;
+    }
+};
+
 /// How `PrivateKey.parse` reads.
 pub const PrivateOptions = struct {
     /// Signing (JWS), or decrypting (JWE: RSA, EC and X25519 keys).
@@ -368,6 +491,16 @@ pub const PrivateKey = struct {
         return .{ .key = key, .public = public, .arena = arena };
     }
 
+    /// `key`, a key cloak holds, described by its holder: `parse`'s twin for
+    /// a key that was no JWK. The result holds the key too, so the caller
+    /// releases its own.
+    pub fn of(gpa: std.mem.Allocator, key: cloak.PrivateKey, about: About) AboutError!PrivateKey {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        errdefer arena.deinit();
+        const public = try describe(arena.allocator(), key.publicKey(), about);
+        return .{ .key = key.retain(), .public = public, .arena = arena };
+    }
+
     pub fn deinit(private: *PrivateKey) void {
         private.key.deinit();
         private.arena.deinit();
@@ -427,12 +560,7 @@ fn read(arena: std.mem.Allocator, w: Wire, options: Reading, secrets: *Secrets, 
         if (private) return skip(why, .private);
         const n = try decodeMember(arena, w.n) orelse return skip(why, .invalid);
         const e = try decodeMember(arena, w.e) orelse return skip(why, .invalid);
-        // cloak's checks for every RSA public key: minimal integers (RFC 7518
-        // §6.3.1.1), 2048 to 4096 bits, an odd exponent of 3 to 2^32-1, no
-        // ROCA fingerprint (CVE-2017-15361).
-        cloak.certificates.certificate.Algorithm.checkRsa(n, e) catch return skip(why, .invalid);
-        if (bitLength(n) < options.min_rsa_bits) return skip(why, .invalid);
-        key.material = .{ .rsa = .{ .n = n, .e = e } };
+        key.material = try judge(.{ .rsa = .{ .modulus = n, .exponent = e } }, options.purpose, options.min_rsa_bits, why);
     } else if (std.mem.eql(u8, w.kty, "EC")) {
         if (private) return skip(why, .private);
         const crv = w.crv orelse return skip(why, .invalid);
@@ -450,20 +578,16 @@ fn read(arena: std.mem.Allocator, w: Wire, options: Reading, secrets: *Secrets, 
         point[0] = 4;
         @memcpy(point[1..][0..width], x);
         @memcpy(point[1 + width ..], y);
-        // cloak's checks for every EC public key: on the curve, not the identity.
-        cloak.certificates.certificate.Algorithm.checkEc(curve, point) catch return skip(why, .invalid);
-        key.material = .{ .ec = .{ .curve = curve, .point = point } };
+        key.material = try judge(.{ .ec = .{ .curve = curve, .bytes = point } }, options.purpose, options.min_rsa_bits, why);
     } else if (std.mem.eql(u8, w.kty, "OKP")) {
         if (private) return skip(why, .private);
         const crv = w.crv orelse return skip(why, .invalid);
         const curve: Key.OkpCurve = if (signatures and std.mem.eql(u8, crv, "Ed25519")) .ed25519 else if (!signatures and std.mem.eql(u8, crv, "X25519")) .x25519 else return skip(why, .unsupported);
         const x = try decodeMember(arena, w.x) orelse return skip(why, .invalid);
-        if (x.len != 32) return skip(why, .invalid);
-        // Every 32 bytes are an X25519 key (RFC 7748 §5); an agreement
-        // refuses the ones of small order.
-        // An Ed25519 key passes cloak's checks: a canonical point of the prime-order subgroup.
-        if (curve == .ed25519) cloak.certificates.certificate.Algorithm.checkEd25519(x[0..32]) catch return skip(why, .invalid);
-        key.material = .{ .okp = .{ .curve = curve, .x = x } };
+        key.material = try judge(switch (curve) {
+            .ed25519 => .{ .ed25519 = x },
+            .x25519 => .{ .x25519 = x },
+        }, options.purpose, options.min_rsa_bits, why);
     } else if (std.mem.eql(u8, w.kty, "AKP")) {
         if (!signatures) return skip(why, .unsupported);
         if (private) return skip(why, .private);
@@ -471,9 +595,7 @@ fn read(arena: std.mem.Allocator, w: Wire, options: Reading, secrets: *Secrets, 
         const alg = Algorithm.parse(w.alg orelse return skip(why, .invalid)) orelse return skip(why, .unsupported);
         const level = alg.mldsa() orelse return skip(why, .algorithm);
         const public = try decodeMember(arena, w.@"pub") orelse return skip(why, .invalid);
-        // FIPS 204's pkDecode takes any bytes of the level's length (RFC 9964 §7.3).
-        if (public.len != cloak.certificates.certificate.Algorithm.mldsaPublicKeyLength(level)) return skip(why, .invalid);
-        key.material = .{ .akp = .{ .level = level, .public = public } };
+        key.material = try judge(.{ .mldsa = .{ .level = level, .bytes = public } }, options.purpose, options.min_rsa_bits, why);
     } else if (std.mem.eql(u8, w.kty, "oct")) {
         if (!options.secrets) return skip(why, .secret);
         const k = rawText(w.k orelse return skip(why, .invalid)) orelse return skip(why, .invalid);
@@ -488,20 +610,9 @@ fn read(arena: std.mem.Allocator, w: Wire, options: Reading, secrets: *Secrets, 
     if (w.alg) |name| {
         if (signatures) {
             const alg = Algorithm.parse(name) orelse return skip(why, .algorithm);
-            if (alg.family() != std.meta.activeTag(key.material)) return skip(why, .algorithm);
-            if (alg.curve()) |c| if (key.material.ec.curve != c) return skip(why, .algorithm);
-            key.alg = alg;
+            try bindSignature(&key, alg, why);
         } else if (KeyManagement.parse(name)) |alg| {
-            const fits = switch (alg.kind()) {
-                .rsa => key.material == .rsa,
-                .agreement => key.material == .ec or key.material == .okp,
-                .wrap, .gcm_wrap => key.material == .hmac and key.material.hmac.len == alg.wrapLength().?,
-                // `dir` with no content named: any content key's length.
-                .direct => key.material == .hmac,
-                .password => false,
-            };
-            if (!fits) return skip(why, .algorithm);
-            key.management = alg;
+            try bindManagement(&key, alg, why);
         } else if (ContentEncryption.parse(name)) |enc| {
             // A content key itself (`dir`), of that content's length.
             if (key.material != .hmac or key.material.hmac.len != enc.keyLength()) return skip(why, .algorithm);
@@ -511,16 +622,96 @@ fn read(arena: std.mem.Allocator, w: Wire, options: Reading, secrets: *Secrets, 
     return key;
 }
 
-/// `use` and `key_ops` into `key` for the purpose read: a key read for one
-/// does nothing of the other's.
-fn readUse(w: Wire, signatures: bool, key: *Key, why: *Skip) error{Skipped}!void {
-    if (signatures) {
-        key.encrypt = false;
-        key.decrypt = false;
-    } else {
-        key.verify = false;
-        key.sign = false;
+/// A public key's numbers as the material of a key for `purpose`: what a
+/// JWK's members, a certificate's key and a key made here are all held to.
+/// The material borrows the numbers.
+fn judge(public: cloak.certificates.certificate.PublicKey, purpose: Purpose, min_rsa_bits: u16, why: *Skip) error{Skipped}!Key.Material {
+    const checks = cloak.certificates.certificate.Algorithm;
+    const signatures = purpose == .signatures;
+    switch (public) {
+        .rsa => |rsa| {
+            // cloak's checks for every RSA public key: minimal integers (RFC
+            // 7518 §6.3.1.1), 2048 to 4096 bits, an odd exponent of 3 to
+            // 2^32-1, no ROCA fingerprint (CVE-2017-15361).
+            checks.checkRsa(rsa.modulus, rsa.exponent) catch |err| switch (err) {
+                error.InvalidPublicKey => return skip(why, .invalid),
+            };
+            if (bitLength(rsa.modulus) < min_rsa_bits) return skip(why, .invalid);
+            return .{ .rsa = .{ .n = rsa.modulus, .e = rsa.exponent } };
+        },
+        .ec => |ec| {
+            // cloak's checks for every EC public key: uncompressed, on the
+            // curve, not the identity.
+            checks.checkEc(ec.curve, ec.bytes) catch |err| switch (err) {
+                error.InvalidPublicKey => return skip(why, .invalid),
+            };
+            return .{ .ec = .{ .curve = ec.curve, .point = ec.bytes } };
+        },
+        .ed25519 => |x| {
+            if (!signatures) return skip(why, .unsupported);
+            if (x.len != 32) return skip(why, .invalid);
+            // A canonical point of the prime-order subgroup.
+            checks.checkEd25519(x[0..32]) catch |err| switch (err) {
+                error.InvalidPublicKey => return skip(why, .invalid),
+            };
+            return .{ .okp = .{ .curve = .ed25519, .x = x } };
+        },
+        .x25519 => |x| {
+            if (signatures) return skip(why, .unsupported);
+            // Every 32 bytes are an X25519 key (RFC 7748 §5); an agreement
+            // refuses the ones of small order.
+            if (x.len != 32) return skip(why, .invalid);
+            return .{ .okp = .{ .curve = .x25519, .x = x } };
+        },
+        .mldsa => |m| {
+            if (!signatures) return skip(why, .unsupported);
+            // FIPS 204's pkDecode takes any bytes of the level's length (RFC 9964 §7.3).
+            if (m.bytes.len != checks.mldsaPublicKeyLength(m.level)) return skip(why, .invalid);
+            return .{ .akp = .{ .level = m.level, .public = m.bytes } };
+        },
     }
+}
+
+/// `alg` as the only algorithm `key` signs or verifies with, when its kind,
+/// curve and level can.
+fn bindSignature(key: *Key, alg: Algorithm, why: *Skip) error{Skipped}!void {
+    if (alg.family() != std.meta.activeTag(key.material)) return skip(why, .algorithm);
+    if (alg.curve()) |curve| if (key.material.ec.curve != curve) return skip(why, .algorithm);
+    if (alg.mldsa()) |level| if (key.material.akp.level != level) return skip(why, .algorithm);
+    key.alg = alg;
+}
+
+/// `alg` as the only key management `key` is used with, when its kind can.
+fn bindManagement(key: *Key, alg: KeyManagement, why: *Skip) error{Skipped}!void {
+    const fits = switch (alg.kind()) {
+        .rsa => key.material == .rsa,
+        .agreement => key.material == .ec or key.material == .okp,
+        .wrap, .gcm_wrap => key.material == .hmac and key.material.hmac.len == alg.wrapLength().?,
+        // `dir` with no content named: any content key's length.
+        .direct => key.material == .hmac,
+        .password => false,
+    };
+    if (!fits) return skip(why, .algorithm);
+    key.management = alg;
+}
+
+/// A key for one purpose does nothing of the other's.
+fn limitTo(key: *Key, purpose: Purpose) void {
+    switch (purpose) {
+        .signatures => {
+            key.encrypt = false;
+            key.decrypt = false;
+        },
+        .encryption => {
+            key.verify = false;
+            key.sign = false;
+        },
+    }
+}
+
+/// `use` and `key_ops` into `key` for the purpose read.
+fn readUse(w: Wire, signatures: bool, key: *Key, why: *Skip) error{Skipped}!void {
+    limitTo(key, if (signatures) .signatures else .encryption);
     if (w.use) |use| {
         if (std.mem.eql(u8, use, "sig")) {
             if (!signatures) return skip(why, .not_for_encryption);

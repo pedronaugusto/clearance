@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `clearance.encoded`: keys from PEM and DER. `encoded.publicKey` reads a `PUBLIC KEY`, `encoded.certificateKey` the key of a certificate, held to its keyUsage, and `encoded.privateKey` a private key in PKCS#8 (encrypted too), PKCS#1 or SEC 1. Each is held to what a JWK is held to, and `jwk.About` says what the bytes do not: the purpose, the `kid`, the one algorithm. A certificate's chain, dates and revocation are not checked here.
+- `jwk.PublicKey` and `jwk.PrivateKey.of`: a key cloak holds, described by its holder, as the key a JWK would have been.
+
 ## [0.8.0] - 2026-12-28
 
 ### Breaking
