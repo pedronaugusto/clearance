@@ -142,7 +142,16 @@ pub const Check = enum {
     decryption,
 };
 
-pub const Diagnostics = struct { check: Check = .none };
+pub const Diagnostics = struct {
+    check: Check = .none,
+    /// The claim the check refused, when it refused one for being absent or
+    /// of the wrong type (`claims`, `required`): its name, escaped and at
+    /// most 32 bytes. Empty otherwise.
+    claim: ClaimName = .{},
+
+    /// A claim's name, held inline: `view()` is its text.
+    pub const ClaimName = aegis.err.PublicText(32);
+};
 
 pub const Options = struct {
     /// The algorithms the caller accepts: at least one. There is no default:

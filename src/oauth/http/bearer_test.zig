@@ -221,6 +221,53 @@ test "a token of a further issuer is checked with that issuer's keys and no othe
     }
 }
 
+test "the caller's claims come beside the principal, from a JWT and from introspection, or the token is refused by the claim's name" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var private = try clearance.jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .es256 }, .kid = "1" });
+    defer private.deinit();
+    const set = try publish(gpa, &private);
+    defer gpa.free(set);
+    var publisher: Authority = undefined;
+    try publisher.start(io, set);
+    defer publisher.stop(io);
+    var authority: Authority = undefined;
+    try authority.start(io, "{\"active\":true,\"sub\":\"u2\",\"aud\":\"" ++ resource ++ "\",\"tenant\":\"t2\"}");
+    defer authority.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var keys = try oauth.RemoteKeySet.init(gpa, publisher.url, .{});
+    defer keys.deinit();
+    var introspector = try oauth.Introspector.init(gpa, authority.url, "https://as.example", .{ .id = "rs" }, .{});
+    defer introspector.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const Mine = struct { tenant: []const u8 };
+    const Other = struct { tenant: u32 };
+    const Absent = struct { plan: []const u8 };
+    const sources = [_]bearer.Source{ .{ .keys = .{ .set = &keys, .algorithms = &.{.es256} } }, .{ .introspection = &introspector } };
+    for (sources, [_][]const u8{ "u1", "u2" }, [_][]const u8{ "t1", "t2" }) |source, subject, tenant| {
+        const verifier: bearer.Verifier = .{ .source = source, .issuer = "https://as.example", .resource = resource };
+        const request: bearer.Request = .{ .authorization = try authorizationOf(arena, &private, "https://as.example", resource) };
+        const allowed = (try verifier.verifyClaims(Mine, io, &http, arena, request)).allowed;
+        try testing.expectEqualStrings(subject, allowed.principal.subject.?);
+        try testing.expectEqualStrings(tenant, allowed.claims.tenant);
+        // Kept answers have every member too.
+        try testing.expectEqualStrings(tenant, (try verifier.verifyClaims(Mine, io, &http, arena, request)).allowed.claims.tenant);
+        const mistyped = (try verifier.verifyClaims(Other, io, &http, arena, request)).refused;
+        try expect.equal(std.http.Status.unauthorized, mistyped.status);
+        try testing.expectEqualStrings("claim tenant", mistyped.challenge.error_description.?);
+        const absent = (try verifier.verifyClaims(Absent, io, &http, arena, request)).refused;
+        try testing.expectEqualStrings("claim plan", absent.challenge.error_description.?);
+        // A token refused is refused for that, whatever it claims.
+        const elsewhere: bearer.Verifier = .{ .source = source, .issuer = "https://as.example", .resource = "https://other.example" };
+        const refused = (try elsewhere.verifyClaims(Absent, io, &http, arena, request)).refused;
+        try testing.expectEqualStrings("audience", refused.challenge.error_description.?);
+    }
+}
+
 test "a DPoP resource says whether it stops replay" {
     const fields = @typeInfo(bearer.Dpop).@"struct";
     const replay = std.meta.fieldIndex(bearer.Dpop, "replay").?;

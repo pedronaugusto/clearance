@@ -85,8 +85,9 @@ pub const VerifyError = jwt.VerifyError || error{
 
 pub const NestedVerifyError = VerifyError || jwt.NestedError;
 
-/// Verifies an ID token, reading the caller's claims into `Extra` (a struct,
-/// or `void`). Strings borrow from `scratch` (at least
+/// Verifies an ID token, then reads the caller's claims into `Extra` (a
+/// struct, or `void`): after every check of Core §3.1.3.7, the `nonce`
+/// among them. Strings borrow from `scratch` (at least
 /// `jws.scratchLength(token.len)` bytes) and the keys. An encrypted token is
 /// refused (`Encrypted`): a client that registered
 /// `id_token_encrypted_response_alg` verifies with `verifyNested`.
@@ -95,7 +96,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
     defer if (expected.diagnostics) |d| {
         d.* = diagnostics;
     };
-    const verified = try jwt.verify(Extra, token, keys, validationOf(expected, &diagnostics), now, scratch);
+    const verified = try jwt.verify(void, token, keys, validationOf(expected, &diagnostics), now, scratch);
     return checked(Extra, verified, expected, now, &diagnostics);
 }
 
@@ -109,7 +110,7 @@ pub fn verifyNested(comptime Extra: type, io: std.Io, token: []const u8, decrypt
     defer if (expected.diagnostics) |d| {
         d.* = diagnostics;
     };
-    const verified = try jwt.verifyNested(Extra, io, token, decryption, keys, validationOf(expected, &diagnostics), now, scratch);
+    const verified = try jwt.verifyNested(void, io, token, decryption, keys, validationOf(expected, &diagnostics), now, scratch);
     return checked(Extra, verified, expected, now, &diagnostics);
 }
 
@@ -127,8 +128,8 @@ fn validationOf(expected: Expected, diagnostics: *jws.Diagnostics) jwt.Validatio
 }
 
 /// The OpenID Connect checks after the JWT's, each failure named in `diagnostics`.
-fn checked(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected, now: std.Io.Timestamp, diagnostics: *jws.Diagnostics) VerifyError!Verified(Extra) {
-    return check(Extra, verified, expected, now) catch |err| {
+fn checked(comptime Extra: type, verified: jwt.Verified(void), expected: Expected, now: std.Io.Timestamp, diagnostics: *jws.Diagnostics) VerifyError!Verified(Extra) {
+    return check(Extra, verified, expected, now, &diagnostics.claim) catch |err| {
         diagnostics.check = switch (err) {
             error.WrongType => .type,
             error.WrongAudience => .audience,
@@ -141,7 +142,7 @@ fn checked(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expect
     };
 }
 
-fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected, now: std.Io.Timestamp) VerifyError!Verified(Extra) {
+fn check(comptime Extra: type, verified: jwt.Verified(void), expected: Expected, now: std.Io.Timestamp, claim: *jws.Diagnostics.ClaimName) VerifyError!Verified(Extra) {
     if (verified.header.typ) |typ| if (!jwt.mediaTypeIs(typ, "JWT")) return error.WrongType;
     const today = time.NumericDate.fromRaw(time.unixSeconds(now));
     const leeway = time.wholeSeconds(expected.leeway, .down);
@@ -155,7 +156,10 @@ fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected
         else => error.InvalidClaims,
     };
     var id: Claims = .{ .nonce = wire.nonce, .azp = wire.azp, .at_hash = wire.at_hash, .acr = wire.acr };
-    if (wire.auth_time) |raw| id.auth_time = try jwt.numericDate(raw.bytes);
+    if (wire.auth_time) |raw| id.auth_time = jwt.numericDate(raw.bytes) catch |err| {
+        claim.* = .literal("auth_time");
+        return err;
+    };
 
     const audiences = verified.registered.aud.values;
     for (audiences) |a| {
@@ -183,7 +187,11 @@ fn check(comptime Extra: type, verified: jwt.Verified(Extra), expected: Expected
         const same = aegis.secret.equalBytes(at_hash, want) catch return error.WrongAccessTokenHash;
         if (!same.declassify("a refused hash ends the check")) return error.WrongAccessTokenHash;
     };
-    return .{ .header = verified.header, .registered = verified.registered, .id = id, .claims = verified.claims, .key = verified.key };
+    const claims = jwt.decode(Extra, fixed.allocator(), verified.payload, true, claim) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        error.InvalidClaims => error.InvalidClaims,
+    };
+    return .{ .header = verified.header, .registered = verified.registered, .id = id, .claims = claims, .key = verified.key };
 }
 
 /// The `at_hash` (or `c_hash`) of `value` under `alg`: the left half of its
@@ -241,6 +249,22 @@ test "an ID token passes each check of OpenID Connect Core 3.1.3.7, its claims r
     try expect.equal(@as(?i64, 1699999000), v.id.auth_time);
     try idToken(&out, good, "JWT");
     _ = try verify(void, out.written(), &test_keys, test_expected, test_now, &scratch);
+}
+
+test "the caller's claims are read after the nonce: a replayed token is refused as one" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try idToken(&out, good, null);
+    var scratch: [4096]u8 = undefined;
+    var diagnostics: jws.Diagnostics = .{};
+    var expected = test_expected;
+    expected.diagnostics = &diagnostics;
+    const Extra = struct { phone_number: []const u8 };
+    try expect.failure(error.InvalidClaims, verify(Extra, out.written(), &test_keys, expected, test_now, &scratch));
+    try testing.expectEqualStrings("phone_number", diagnostics.claim.view());
+    expected.nonce = "another";
+    try expect.failure(error.WrongNonce, verify(Extra, out.written(), &test_keys, expected, test_now, &scratch));
+    try testing.expectEqualStrings("", diagnostics.claim.view());
 }
 
 test "each check refuses: issuer, audience, party, nonce, times, type" {

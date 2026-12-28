@@ -126,6 +126,19 @@ pub const Outcome = union(enum) {
     refused: Refusal,
 };
 
+/// What `Verifier.verifyClaims` gives: the principal and the token's claims as
+/// the caller's type, or the refusal.
+pub fn ClaimsOutcome(comptime Claims: type) type {
+    return union(enum) {
+        allowed: struct { principal: Principal, claims: Claims },
+        refused: Refusal,
+    };
+}
+
+/// A token examined: the outcome, and when it is allowed everything it says,
+/// as one JSON object.
+const Examined = struct { outcome: Outcome, claims: []const u8 = "" };
+
 pub const CheckError = error{
     /// The key server or the introspection endpoint could not answer, or
     /// refused this resource server's credentials, or the DPoP replay set
@@ -185,6 +198,33 @@ pub const Verifier = struct {
     /// `Dpop.replay`. Once per request: with a replay set, a second call
     /// refuses the request's proof as a replay.
     pub fn verify(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, request: Request) CheckError!Outcome {
+        return (try v.examine(io, http, arena, request)).outcome;
+    }
+
+    /// `verify`, then the token's claims read into `Claims`, a struct of the
+    /// caller's: from the JWT, or from the introspection answer. They are read
+    /// once the token has passed every check, its proof recorded, and never
+    /// before. One that is absent and has no default, or is of another type,
+    /// refuses the token (401 `invalid_token`), the description naming it.
+    /// Strings live in `arena`.
+    pub fn verifyClaims(v: *const Verifier, comptime Claims: type, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, request: Request) CheckError!ClaimsOutcome(Claims) {
+        const examined = try v.examine(io, http, arena, request);
+        const principal = switch (examined.outcome) {
+            .refused => |refused| return .{ .refused = refused },
+            .allowed => |principal| principal,
+        };
+        var claim: jws.Diagnostics.ClaimName = .{};
+        const claims = clearance.jwt.decode(Claims, arena, examined.claims, true, &claim) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidClaims => {
+                const description = if (claim.len == 0) "claims" else try std.mem.concat(arena, u8, &.{ "claim ", claim.view() });
+                return .{ .refused = try v.refusal(arena, .unauthorized, principal.scheme, .invalid_token, description, null) };
+            },
+        };
+        return .{ .allowed = .{ .principal = principal, .claims = claims } };
+    }
+
+    fn examine(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, request: Request) CheckError!Examined {
         const presented = switch (credentials(request.authorization)) {
             .none => return v.refuse(arena, .unauthorized, .bearer, null, null),
             .malformed => return v.refuse(arena, .bad_request, .bearer, .invalid_request, "malformed Authorization"),
@@ -230,17 +270,17 @@ pub const Verifier = struct {
             binding.dpop = proof.thumbprint;
             proved = proof;
         }
-        const outcome = if (try v.further(arena, token)) |i| try v.checkJwt(io, http, arena, i, token, binding, scheme, now) else switch (v.source) {
+        const examined = if (try v.further(arena, token)) |i| try v.checkJwt(io, http, arena, i, token, binding, scheme, now) else switch (v.source) {
             .keys => |k| try v.checkJwt(io, http, arena, .{ .issuer = v.issuer, .set = k.set, .algorithms = k.algorithms }, token, binding, scheme, now),
             .introspection => |i| try v.checkIntrospected(io, http, arena, i, token, binding, scheme, now),
         };
-        if (outcome == .refused) return outcome;
+        if (examined.outcome == .refused) return examined;
         if (proved) |proof| if (v.dpop.?.replay) |replay| dpop.record(io, replay, proof, v.dpop.?.max_age, v.leeway, now) catch |err| return switch (err) {
             error.Replayed => v.refuse(arena, .unauthorized, .dpop, .invalid_dpop_proof, "replay"),
             error.ReplayFull => error.Unavailable,
             error.Canceled => error.Canceled,
         };
-        return outcome;
+        return examined;
     }
 
     /// The further issuer `token` names, or null: it names none of them, or is
@@ -256,7 +296,7 @@ pub const Verifier = struct {
         return null;
     }
 
-    fn checkJwt(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, issuer: Issuer, token: []const u8, binding: access_token.Binding, scheme: Scheme, now: std.Io.Timestamp) CheckError!Outcome {
+    fn checkJwt(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, issuer: Issuer, token: []const u8, binding: access_token.Binding, scheme: Scheme, now: std.Io.Timestamp) CheckError!Examined {
         const scratch = try arena.alloc(u8, jws.scratchLength(token.len));
         var want: RemoteKeySet.Want = .current;
         while (true) {
@@ -286,7 +326,7 @@ pub const Verifier = struct {
                 return v.refuse(arena, .unauthorized, scheme, .invalid_token, @tagName(diagnostics.check));
             };
             // The strings live in `scratch`, the arena's; none in the keys.
-            return .{ .allowed = .{
+            return .{ .claims = verified.payload, .outcome = .{ .allowed = .{
                 .scheme = scheme,
                 .issuer = issuer.issuer,
                 .subject = verified.registered.sub,
@@ -294,11 +334,11 @@ pub const Verifier = struct {
                 .scope = verified.access.scope,
                 .expires_at = verified.registered.exp,
                 .jkt = binding.dpop,
-            } };
+            } } };
         }
     }
 
-    fn checkIntrospected(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, introspector: *Introspector, token: []const u8, binding: access_token.Binding, scheme: Scheme, now: std.Io.Timestamp) CheckError!Outcome {
+    fn checkIntrospected(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, introspector: *Introspector, token: []const u8, binding: access_token.Binding, scheme: Scheme, now: std.Io.Timestamp) CheckError!Examined {
         const result = introspector.introspect(io, http, arena, token) catch |err| return switch (err) {
             error.Canceled => error.Canceled,
             error.OutOfMemory => error.OutOfMemory,
@@ -333,12 +373,12 @@ pub const Verifier = struct {
             if (i.hasAudience(other)) break true;
         } else false;
         if (!named) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "audience");
-        return .{ .allowed = .{ .scheme = scheme, .issuer = v.issuer, .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop } };
+        return .{ .claims = i.json, .outcome = .{ .allowed = .{ .scheme = scheme, .issuer = v.issuer, .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop } } };
     }
 
     /// `refusal` for a token that is none, or not valid here.
-    fn refuse(v: *const Verifier, arena: std.mem.Allocator, status: std.http.Status, scheme: Scheme, code: ?errors.Code, description: ?[]const u8) std.mem.Allocator.Error!Outcome {
-        return .{ .refused = try v.refusal(arena, status, scheme, code, description, null) };
+    fn refuse(v: *const Verifier, arena: std.mem.Allocator, status: std.http.Status, scheme: Scheme, code: ?errors.Code, description: ?[]const u8) std.mem.Allocator.Error!Examined {
+        return .{ .outcome = .{ .refused = try v.refusal(arena, status, scheme, code, description, null) } };
     }
 
     /// The refusal: its error in the challenge of the scheme the request

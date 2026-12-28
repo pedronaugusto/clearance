@@ -14,6 +14,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jwk.writeKey` and `jwk.writeSet`: public keys written with their `kid`, `use` and `alg`, alone or as the set a `jwks_uri` answers with.
 - Several issuers, each with its own keys, algorithms and audiences: `jwt.issuerIn` returns the caller's `jwt.Issuer` a token names, whose `keys` and `validation()` (`access_token.Expected.of` for an access token) then verify it, and `jwt.claimedIssuer` reads the name alone. On a resource server, `oauth.bearer.Verifier.issuers` holds the issuers beside `issuer`, and `oauth.bearer.Principal.issuer` says whose token it was.
 - Several names for one verifier: `jwt.Validation.other_audiences`, `jwt.Inspection.other_audiences`, `access_token.Expected.other_audiences` and `oauth.bearer.Verifier.other_resources`.
+- The claim a check refused is named: `jws.Diagnostics.claim` (and `jwt.Inspection.claim`) holds the name of the claim that is absent or of the wrong type, a registered one or the caller's.
+- `oauth.bearer.Verifier.verifyClaims`: the claims of the caller's type beside the principal, from a JWT or an introspection answer; `oauth.introspection.Introspection.json` is the whole answer, and `access_token.Verified` has the token's `payload`. `jwt.decode` reads a verified token's claims into a type.
+
+### Changed
+
+- `access_token.verify`, `id_token.verify` and `id_token.verifyNested` read the caller's claims after every check of the profile, where they read them after the JWT's own checks: a token refused for its binding, its client or its `nonce` says so, whatever the caller's type.
 
 ## [0.8.0] - 2026-12-28
 

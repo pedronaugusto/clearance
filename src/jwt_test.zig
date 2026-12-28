@@ -304,3 +304,34 @@ test "claims held as a std.json.Value are signed as they stand" {
     try std.testing.expectEqualStrings("read", verified.claims.scope);
     try expect.equal(@as(i64, 1800000000), verified.registered.exp.?);
 }
+
+test "a refused claim is named: the caller's, a registered one, absent or of another type" {
+    const Claims = struct { email: []const u8, address: struct { city: []const u8 } = .{ .city = "" }, age: u8 = 0 };
+    const Case = struct { claims: []const u8, err: anyerror, check: jws.Check, name: []const u8 };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    for ([_]Case{
+        .{ .claims = "{\"exp\":1800000000}", .err = error.InvalidClaims, .check = .claims, .name = "email" },
+        .{ .claims = "{\"exp\":1800000000,\"email\":7}", .err = error.InvalidClaims, .check = .claims, .name = "email" },
+        .{ .claims = "{\"exp\":1800000000,\"email\":\"a\",\"age\":300}", .err = error.InvalidClaims, .check = .claims, .name = "age" },
+        // The claim, and not the member inside it.
+        .{ .claims = "{\"exp\":1800000000,\"email\":\"a\",\"address\":{\"city\":1}}", .err = error.InvalidClaims, .check = .claims, .name = "address" },
+        .{ .claims = "{\"exp\":\"soon\",\"email\":\"a\"}", .err = error.InvalidClaims, .check = .claims, .name = "exp" },
+        .{ .claims = "{\"exp\":1800000000,\"jti\":1,\"email\":\"a\"}", .err = error.InvalidClaims, .check = .claims, .name = "jti" },
+        .{ .claims = "{\"email\":\"a\"}", .err = error.MissingClaim, .check = .required, .name = "exp" },
+        // A check that fails comes first: what the caller asked for is not looked at.
+        .{ .claims = "{\"exp\":1}", .err = error.Expired, .check = .expired, .name = "" },
+    }) |case| {
+        try token(&out, case.claims, "JWT");
+        var scratch: [4096]u8 = undefined;
+        var diagnostics: jws.Diagnostics = .{};
+        try expect.failure(case.err, jwt.verify(Claims, out.written(), &keys, .{ .algorithms = &.{.hs256}, .diagnostics = &diagnostics }, now, &scratch));
+        try expect.equal(case.check, diagnostics.check);
+        try std.testing.expectEqualStrings(case.name, diagnostics.claim.view());
+    }
+    var claim: jws.Diagnostics.ClaimName = .{};
+    var scratch: [4096]u8 = undefined;
+    try token(&out, "{\"exp\":1800000000}", "JWT");
+    try expect.failure(error.InvalidClaims, jwt.inspect(Claims, out.written(), .{ .claim = &claim }, now, &scratch));
+    try std.testing.expectEqualStrings("email", claim.view());
+}

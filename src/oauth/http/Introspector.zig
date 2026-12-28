@@ -181,5 +181,6 @@ fn clone(arena: std.mem.Allocator, v: Introspection) std.mem.Allocator.Error!Int
     const aud = try arena.alloc([]const u8, v.aud.len);
     for (v.aud, aud) |a, *o| o.* = try arena.dupe(u8, a);
     out.aud = aud;
+    out.json = try arena.dupe(u8, v.json);
     return out;
 }

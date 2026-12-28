@@ -120,7 +120,8 @@ pub fn Verified(comptime Claims: type) type {
 
 pub const VerifyError = jws.VerifyError || error{
     /// The payload is not a JSON object, a registered claim has the wrong
-    /// type, or the claims do not decode into the caller's type.
+    /// type, or, every other check passed, the claims do not decode into the
+    /// caller's type: `Diagnostics.claim` names the one.
     InvalidClaims,
     /// The header's `typ` is not the one the validation names.
     WrongType,
@@ -131,7 +132,7 @@ pub const VerifyError = jws.VerifyError || error{
     NotYetValid,
     /// With a `max_age`: `iat` is older than that, or in the future.
     TooOld,
-    /// A claim the validation requires is absent.
+    /// A claim the validation requires is absent; `Diagnostics.claim` names it.
     MissingClaim,
     /// The token is a compact JWE, a nested JWT (RFC 7519 §5.2): `verifyNested`
     /// decrypts and verifies it, with the keys the caller registered for it.
@@ -194,7 +195,7 @@ fn verifySigned(comptime Claims: type, signed: []const u8, keys: []const Key, va
         .min_rsa_bits = validation.min_rsa_bits,
         .diagnostics = diagnostics,
     }, scratch);
-    const read = readClaims(Claims, verified.header.typ, verified.payload, verified.rest, inspectionOf(validation), now) catch |err| {
+    const read = readClaims(Claims, verified.header.typ, verified.payload, verified.rest, inspectionOf(validation), now, &diagnostics.claim) catch |err| {
         diagnostics.check = switch (err) {
             error.InvalidClaims => .claims,
             error.WrongType => .type,
@@ -336,6 +337,8 @@ pub const Inspection = struct {
     max_age: ?std.Io.Duration = null,
     ignore_unknown_claims: bool = true,
     max_bytes: aegis.units.Bytes(usize) = .literal("16KiB"),
+    /// Where the name of a claim that is absent or of the wrong type is put.
+    claim: ?*jws.Diagnostics.ClaimName = null,
 };
 
 fn inspectionOf(v: Validation) Inspection {
@@ -383,7 +386,11 @@ pub const InspectError = jws.InspectError || error{
 pub fn inspect(comptime Claims: type, token: []const u8, inspection: Inspection, now: std.Io.Timestamp, scratch: []u8) InspectError!Inspected(Claims) {
     aegis.assert.invariant(time.wholeSeconds(inspection.leeway, .down).compare(.literal("300s")) != .gt, "the leeway is at most 300s");
     const header = try jws.inspect(token, inspection.max_bytes, scratch);
-    const read = try readClaims(Claims, header.typ, header.payload, header.rest, inspection, now);
+    var claim: jws.Diagnostics.ClaimName = .{};
+    const read = readClaims(Claims, header.typ, header.payload, header.rest, inspection, now, &claim) catch |err| {
+        if (inspection.claim) |out| out.* = claim;
+        return err;
+    };
     return .{ .header = header, .registered = read.registered, .claims = read.claims, .rest = read.rest };
 }
 
@@ -393,7 +400,7 @@ fn ReadClaims(comptime Claims: type) type {
     return struct { registered: Registered, claims: Claims, rest: []u8 };
 }
 
-fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest: []u8, inspection: Inspection, now: std.Io.Timestamp) ClaimsError!ReadClaims(Claims) {
+fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest: []u8, inspection: Inspection, now: std.Io.Timestamp, claim: *jws.Diagnostics.ClaimName) ClaimsError!ReadClaims(Claims) {
     if (inspection.typ) |expected| {
         const named = typ orelse return error.WrongType;
         if (!mediaTypeIs(named, expected)) return error.WrongType;
@@ -407,32 +414,56 @@ fn readClaims(comptime Claims: type, typ: ?[]const u8, payload: []const u8, rest
     // Each raw claim is the payload's own text: what the parse kept beside
     // them, the other members' names, is not needed again.
     fixed.reset();
-    const registered = try readRegistered(arena, wire);
-    try checkRegistered(registered, inspection, now);
-    const claims: Claims = if (Claims == void) {} else strand.json.parseLeaky(Claims, arena, payload, .{
-        .ignore_unknown_fields = inspection.ignore_unknown_claims,
-        .limits = .{ .depth = 32 },
-    }) catch |err| return switch (err) {
+    const registered = try readRegistered(arena, wire, claim);
+    try checkRegistered(registered, inspection, now, claim);
+    const claims = decode(Claims, arena, payload, inspection.ignore_unknown_claims, claim) catch |err| return switch (err) {
         error.OutOfMemory => error.ScratchTooSmall,
-        else => error.InvalidClaims,
+        error.InvalidClaims => error.InvalidClaims,
     };
     return .{ .registered = registered, .claims = claims, .rest = rest[fixed.end_index..] };
+}
+
+/// The claims of `json`, a JSON object, as `Claims` (a struct, or `void` for
+/// none), for a profile or a caller that has checked everything else about
+/// the token: claims are what the token says, worth reading once it may
+/// speak. Strings borrow `json` and `arena`. One that is absent and has no
+/// default, or is of another type, is `InvalidClaims`, its name in `claim`.
+pub fn decode(comptime Claims: type, arena: std.mem.Allocator, json: []const u8, ignore_unknown: bool, claim: *jws.Diagnostics.ClaimName) error{ InvalidClaims, OutOfMemory }!Claims {
+    if (Claims == void) return;
+    var detail: strand.core.Diagnostics = .{};
+    return strand.json.parseLeaky(Claims, arena, json, .{
+        .ignore_unknown_fields = ignore_unknown,
+        .limits = .{ .depth = 32 },
+        .diagnostics = &detail,
+    }) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        // The outermost step is the claim, whatever inside it did not fit.
+        const steps = detail.path.frames();
+        if (steps.len != 0 and steps[0].kind == .field) claim.* = steps[0].name;
+        return error.InvalidClaims;
+    };
 }
 
 fn present(raw: strand.json.Raw) bool {
     return raw.bytes.len != 0;
 }
 
-fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Registered {
+fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered, claim: *jws.Diagnostics.ClaimName) ClaimsError!Registered {
     var r: Registered = .{};
     inline for (.{ "iss", "sub", "jti" }) |name| {
-        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, .{}) catch |err| return switch (err) {
-            error.OutOfMemory => error.ScratchTooSmall,
-            else => error.InvalidClaims,
+        if (present(@field(wire, name))) @field(r, name) = @field(wire, name).parse([]const u8, arena, .{}) catch |err| {
+            if (err == error.OutOfMemory) return error.ScratchTooSmall;
+            claim.* = .literal(name);
+            return error.InvalidClaims;
         };
     }
     inline for (.{ "exp", "nbf", "iat" }) |name| {
-        if (present(@field(wire, name))) @field(r, name) = try numericDate(@field(wire, name).bytes);
+        if (present(@field(wire, name))) @field(r, name) = numericDate(@field(wire, name).bytes) catch |err| switch (err) {
+            error.InvalidClaims => {
+                claim.* = .literal(name);
+                return error.InvalidClaims;
+            },
+        };
     }
     if (present(wire.aud)) {
         const raw = wire.aud;
@@ -443,9 +474,10 @@ fn readRegistered(arena: std.mem.Allocator, wire: WireRegistered) ClaimsError!Re
             r.aud.values = values;
         } else |not_one| {
             if (not_one == error.OutOfMemory) return error.ScratchTooSmall;
-            r.aud.values = raw.parse([]const []const u8, arena, .{}) catch |err| return switch (err) {
-                error.OutOfMemory => error.ScratchTooSmall,
-                else => error.InvalidClaims,
+            r.aud.values = raw.parse([]const []const u8, arena, .{}) catch |err| {
+                if (err == error.OutOfMemory) return error.ScratchTooSmall;
+                claim.* = .literal("aud");
+                return error.InvalidClaims;
             };
         }
     }
@@ -466,23 +498,30 @@ pub fn numericDate(bytes: []const u8) error{InvalidClaims}!i64 {
     return @intFromFloat(@floor(value));
 }
 
-fn checkRegistered(r: Registered, v: Inspection, now: std.Io.Timestamp) ClaimsError!void {
+/// `MissingClaim`, and which.
+fn missing(claim: *jws.Diagnostics.ClaimName, comptime name: []const u8) error{MissingClaim} {
+    claim.* = .literal(name);
+    return error.MissingClaim;
+}
+
+fn checkRegistered(r: Registered, v: Inspection, now: std.Io.Timestamp, claim: *jws.Diagnostics.ClaimName) ClaimsError!void {
     const today = time.NumericDate.fromRaw(time.unixSeconds(now));
     const leeway = time.wholeSeconds(v.leeway, .down);
-    const required = v.required;
-    if ((required.iss and r.iss == null) or (required.sub and r.sub == null) or (required.aud and !r.aud.present) or
-        (required.exp and r.exp == null) or (required.nbf and r.nbf == null) or (required.iat and r.iat == null) or
-        (required.jti and r.jti == null) or (v.max_age != null and r.iat == null)) return error.MissingClaim;
+    inline for (.{ "iss", "sub", "exp", "nbf", "iat", "jti" }) |name| {
+        if (@field(v.required, name) and @field(r, name) == null) return missing(claim, name);
+    }
+    if (v.required.aud and !r.aud.present) return missing(claim, "aud");
+    if (v.max_age != null and r.iat == null) return missing(claim, "iat");
     if (v.issuer) |issuer| {
-        const iss = r.iss orelse return error.MissingClaim;
+        const iss = r.iss orelse return missing(claim, "iss");
         if (!std.mem.eql(u8, iss, issuer)) return error.WrongIssuer;
     }
     if (v.subject) |subject| {
-        const sub = r.sub orelse return error.MissingClaim;
+        const sub = r.sub orelse return missing(claim, "sub");
         if (!std.mem.eql(u8, sub, subject)) return error.WrongSubject;
     }
     if (v.audience != null or v.other_audiences.len != 0) {
-        if (!r.aud.present) return error.MissingClaim;
+        if (!r.aud.present) return missing(claim, "aud");
         const named = (if (v.audience) |audience| r.aud.contains(audience) else false) or
             for (v.other_audiences) |other| {
                 if (r.aud.contains(other)) break true;

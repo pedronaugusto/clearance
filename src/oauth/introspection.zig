@@ -42,6 +42,10 @@ pub const Introspection = struct {
     /// The client certificate's SHA-256 (`cnf`'s `x5t#S256`, RFC 8705
     /// §3.2), likewise.
     x5t_s256: ?[32]u8 = null,
+    /// The whole answer, one JSON object as the server wrote it, for the
+    /// members this type does not have (RFC 7662 §2.2 lets a server add its
+    /// own). Empty for a token that is not active.
+    json: []const u8 = "",
 
     /// Whether `aud` contains `value`.
     pub fn hasAudience(i: *const Introspection, value: []const u8) bool {
@@ -97,7 +101,7 @@ pub fn readResponse(arena: std.mem.Allocator, status: u16, body: []const u8, opt
         else => error.InvalidResponse,
     };
     if (!wire.active) return .{ .introspected = .{ .active = false } };
-    var i: Introspection = .{ .active = true, .bound = wire.cnf != null };
+    var i: Introspection = .{ .active = true, .bound = wire.cnf != null, .json = owned };
     if (wire.cnf) |raw| {
         const Confirmation = struct { jkt: ?[]const u8 = null, @"x5t#S256": ?[]const u8 = null };
         const c = raw.parse(Confirmation, arena, opts) catch |err| return switch (err) {

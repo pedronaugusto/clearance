@@ -97,6 +97,8 @@ pub fn Verified(comptime Extra: type) type {
         access: Claims,
         claims: Extra,
         key: *const Key,
+        /// Every claim, as the token's JSON has them: what `jwt.decode` reads.
+        payload: []const u8 = "",
     };
 }
 
@@ -109,8 +111,9 @@ pub const VerifyError = jwt.VerifyError || error{
     WrongBinding,
 };
 
-/// Verifies an access token, reading the caller's claims into `Extra` (a
-/// struct, or `void`). Strings borrow from `scratch` (at least
+/// Verifies an access token, then reads the caller's claims into `Extra` (a
+/// struct, or `void`): after every check here, so a token that would be
+/// refused is refused for that. Strings borrow from `scratch` (at least
 /// `jws.scratchLength(token.len)` bytes) and the keys. `iat` is required and
 /// not held against `now`, as `jwt.verify` does only under a `max_age`:
 /// `exp` and `nbf` bound a token, and an issuer's clock may run ahead.
@@ -119,7 +122,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
     defer if (expected.diagnostics) |d| {
         d.* = diagnostics;
     };
-    const verified = try jwt.verify(Extra, token, keys, .{
+    const verified = try jwt.verify(void, token, keys, .{
         .algorithms = expected.algorithms,
         .issuer = expected.issuer,
         .audience = expected.audience,
@@ -148,6 +151,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
     var access: Claims = .{
         .client_id = wire.client_id orelse {
             diagnostics.check = .required;
+            diagnostics.claim = .literal("client_id");
             return error.MissingClaim;
         },
         .scope = wire.scope,
@@ -155,9 +159,15 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
     };
     if (wire.auth_time) |raw| access.auth_time = jwt.numericDate(raw.bytes) catch |err| {
         diagnostics.check = .claims;
+        diagnostics.claim = .literal("auth_time");
         return err;
     };
-    return .{ .header = verified.header, .registered = verified.registered, .access = access, .claims = verified.claims, .key = verified.key };
+    const claims = jwt.decode(Extra, fixed.allocator(), verified.payload, true, &diagnostics.claim) catch |err| {
+        const ran_out = err == error.OutOfMemory;
+        diagnostics.check = if (ran_out) .scratch else .claims;
+        return if (ran_out) error.ScratchTooSmall else error.InvalidClaims;
+    };
+    return .{ .header = verified.header, .registered = verified.registered, .access = access, .claims = claims, .key = verified.key, .payload = verified.payload };
 }
 
 /// Holds a token's `cnf` to what the request proved.
@@ -294,6 +304,27 @@ test "a token of many claims is read in the scratch asked for" {
     expected.diagnostics = &diagnostics;
     try expect.failure(error.ScratchTooSmall, verify(void, out.written(), &test_keys, expected, test_now, scratch[0..out.written().len]));
     try expect.equal(jws.Check.scratch, diagnostics.check);
+}
+
+test "the caller's claims are read last: a token refused for its binding or client says that, not theirs" {
+    const Extra = struct { tenant: []const u8 };
+    const Case = struct { claims: []const u8, err: anyerror, name: []const u8 };
+    const head = "{\"iss\":\"https://as.example\",\"aud\":\"https://rs.example/mcp\",\"sub\":\"u1\",\"exp\":1700000600,\"iat\":1699999990,\"jti\":\"j1\"";
+    for ([_]Case{
+        .{ .claims = head ++ ",\"client_id\":\"app\"}", .err = error.InvalidClaims, .name = "tenant" },
+        .{ .claims = head ++ "}", .err = error.MissingClaim, .name = "client_id" },
+        .{ .claims = head ++ ",\"client_id\":\"app\",\"cnf\":{\"jkt\":\"x\"}}", .err = error.BoundToken, .name = "" },
+    }) |case| {
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try jws.sign(testing.allocator, testing.io, &out.writer, .{ .typ = "at+jwt" }, case.claims, .{ .hmac = .{ .alg = .hs256, .secret = &secret } });
+        var scratch: [4096]u8 = undefined;
+        var diagnostics: jws.Diagnostics = .{};
+        var expected = test_expected;
+        expected.diagnostics = &diagnostics;
+        try expect.failure(case.err, verify(Extra, out.written(), &test_keys, expected, test_now, &scratch));
+        try testing.expectEqualStrings(case.name, diagnostics.claim.view());
+    }
 }
 
 test "scopes are checked word by word" {
