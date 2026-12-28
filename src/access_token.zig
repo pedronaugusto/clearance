@@ -16,7 +16,6 @@ const Algorithm = @import("Algorithm.zig").Algorithm;
 const Key = @import("Key.zig");
 const base64url = @import("base64url.zig");
 
-/// What the request proved a token must be bound to.
 /// What the request proved; neither set is a bearer request.
 pub const Binding = struct {
     /// The RFC 7638 thumbprint of the key a DPoP proof verified with: the
@@ -53,11 +52,20 @@ pub const Expected = struct {
     issuer: []const u8,
     /// This resource server's identifier (its RFC 8707 `resource`).
     audience: []const u8,
+    /// More identifiers this resource server goes by: a token naming one of
+    /// them is for it too.
+    other_audiences: []const []const u8 = &.{},
     leeway: std.Io.Duration = .zero,
     /// What the request proved: the token's `cnf` is held to it.
     binding: Binding = .{},
     max_bytes: aegis.units.Bytes(usize) = .literal("16KiB"),
     diagnostics: ?*jws.Diagnostics = null,
+
+    /// What an access token of one of several issuers is held to, `issuer`
+    /// chosen by `jwt.issuerIn`; its keys are what `verify` is given.
+    pub fn of(issuer: *const jwt.Issuer) Expected {
+        return .{ .algorithms = issuer.algorithms, .issuer = issuer.issuer, .audience = issuer.audience, .other_audiences = issuer.other_audiences };
+    }
 };
 
 /// The claims RFC 9068 §2.2 adds that a resource server reads.
@@ -115,6 +123,7 @@ pub fn verify(comptime Extra: type, token: []const u8, keys: []const Key, expect
         .algorithms = expected.algorithms,
         .issuer = expected.issuer,
         .audience = expected.audience,
+        .other_audiences = expected.other_audiences,
         .typ = "at+jwt",
         .required = .{ .iss = true, .sub = true, .aud = true, .exp = true, .iat = true, .jti = true },
         .leeway = expected.leeway,

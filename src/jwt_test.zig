@@ -87,6 +87,73 @@ test "issuer, subject and audience, one audience or several (jwt-go CVE-2020-261
     try expect.failure(error.WrongAudience, check("{\"exp\":1800000000,\"aud\":\"api\"}", base));
 }
 
+test "a verifier of several names takes a token for any of them, and for no other" {
+    var v: jwt.Validation = .{ .algorithms = &.{.hs256}, .audience = "api", .other_audiences = &.{ "https://api.example", "legacy" } };
+    try check("{\"exp\":1800000000,\"aud\":\"api\"}", v);
+    try check("{\"exp\":1800000000,\"aud\":[\"x\",\"legacy\"]}", v);
+    try expect.failure(error.WrongAudience, check("{\"exp\":1800000000,\"aud\":\"other\"}", v));
+    try expect.failure(error.MissingClaim, check("{\"exp\":1800000000}", v));
+    // The further names alone are asked about too.
+    v.audience = null;
+    try check("{\"exp\":1800000000,\"aud\":\"legacy\"}", v);
+    try expect.failure(error.WrongAudience, check("{\"exp\":1800000000,\"aud\":\"api\"}", v));
+}
+
+test "a token is held to the issuer it names: another issuer's key signs nothing for it" {
+    const other_secret: [48]u8 = @splat(0x43);
+    var first_key = Key.hmac(&secret);
+    var other_key = Key.hmac(&other_secret);
+    // One name for two keys, as two providers may choose.
+    first_key.kid = "1";
+    other_key.kid = "1";
+    const issuers = [_]jwt.Issuer{
+        .{ .issuer = "https://a.example", .keys = &.{first_key}, .algorithms = &.{.hs256}, .audience = "api" },
+        .{ .issuer = "https://b.example", .keys = &.{other_key}, .algorithms = &.{.hs384}, .audience = "api-at-b", .other_audiences = &.{"b2"} },
+    };
+    const Case = struct { iss: []const u8, aud: []const u8, alg: @import("Algorithm.zig").Algorithm, secret: []const u8, err: ?anyerror };
+    const max: jws.Bytes = .literal("16KiB");
+    for ([_]Case{
+        .{ .iss = "https://a.example", .aud = "api", .alg = .hs256, .secret = &secret, .err = null },
+        .{ .iss = "https://b.example", .aud = "b2", .alg = .hs384, .secret = &other_secret, .err = null },
+        // Signed by the other issuer, for this one.
+        .{ .iss = "https://a.example", .aud = "api", .alg = .hs256, .secret = &other_secret, .err = error.InvalidSignature },
+        // The other's algorithm, and the other's audience.
+        .{ .iss = "https://b.example", .aud = "api-at-b", .alg = .hs256, .secret = &other_secret, .err = error.AlgorithmNotAllowed },
+        .{ .iss = "https://a.example", .aud = "api-at-b", .alg = .hs256, .secret = &secret, .err = error.WrongAudience },
+        // An issuer the caller does not have, and one that only looks like it.
+        .{ .iss = "https://evil.example", .aud = "api", .alg = .hs256, .secret = &secret, .err = error.WrongIssuer },
+        .{ .iss = "https://a.example/", .aud = "api", .alg = .hs256, .secret = &secret, .err = error.WrongIssuer },
+    }) |case| {
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        try jwt.sign(gpa, std.testing.io, &out.writer, .{ .kid = "1" }, .{ .iss = case.iss, .aud = case.aud, .exp = @as(i64, 1800000000) }, .{ .hmac = .{ .alg = case.alg, .secret = case.secret } });
+        var scratch: [4096]u8 = undefined;
+        const result: anyerror!void = blk: {
+            const from = jwt.issuerIn(out.written(), &issuers, max, &scratch) catch |err| break :blk err;
+            const verified = jwt.verify(void, out.written(), from.keys, from.validation(), now, &scratch) catch |err| break :blk err;
+            try std.testing.expectEqualStrings(from.issuer, verified.registered.iss.?);
+        };
+        if (case.err) |err| try expect.failure(err, result) else try result;
+    }
+}
+
+test "what names no issuer chooses none" {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var scratch: [4096]u8 = undefined;
+    const max: jws.Bytes = .literal("16KiB");
+    try token(&out, "{\"exp\":1800000000}", "JWT");
+    try expect.failure(error.MissingClaim, jwt.issuerIn(out.written(), &.{}, max, &scratch));
+    try token(&out, "{\"iss\":7}", "JWT");
+    try expect.failure(error.InvalidClaims, jwt.issuerIn(out.written(), &.{}, max, &scratch));
+    // Two names: neither is taken.
+    try token(&out, "{\"iss\":\"a\",\"iss\":\"b\"}", "JWT");
+    try expect.failure(error.InvalidClaims, jwt.issuerIn(out.written(), &.{}, max, &scratch));
+    try expect.failure(error.Malformed, jwt.issuerIn("opaque", &.{}, max, &scratch));
+    try expect.failure(error.Encrypted, jwt.issuerIn("a.b.c.d.e", &.{}, max, &scratch));
+    try expect.failure(error.ScratchTooSmall, jwt.issuerIn(out.written(), &.{}, max, scratch[0..8]));
+}
+
 test "explicit typing: at+jwt with or without application/, any case" {
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();

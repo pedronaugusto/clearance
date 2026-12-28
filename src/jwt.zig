@@ -72,6 +72,9 @@ pub const Validation = struct {
     /// `aud` must contain it. A token with an `aud` is refused when this is
     /// null: its audience was not asked about (RFC 7519 §4.1.3).
     audience: ?[]const u8 = null,
+    /// More names this verifier goes by: `aud` naming one of them does as
+    /// well as naming `audience`.
+    other_audiences: []const []const u8 = &.{},
     /// `sub` must equal it.
     subject: ?[]const u8 = null,
     /// The header's `typ` must name this media type, compared without case
@@ -209,6 +212,77 @@ fn verifySigned(comptime Claims: type, signed: []const u8, keys: []const Key, va
     return .{ .header = verified.header, .registered = read.registered, .claims = read.claims, .key = verified.key, .payload = verified.payload, .rest = read.rest };
 }
 
+/// One issuer among several whose tokens a verifier takes, with all that is
+/// its own. Keys, algorithms and audiences belong to an issuer and are never
+/// pooled: a key of one that verified a token naming another would let either
+/// speak for both (RFC 8725 §3.8).
+pub const Issuer = struct {
+    /// Its identifier: a token's `iss`, byte for byte.
+    issuer: []const u8,
+    /// The keys it signs with, and no other issuer's.
+    keys: []const Key,
+    algorithms: []const Algorithm,
+    /// What its tokens name this verifier as. Every one of them must: with
+    /// several issuers an audience is what stops a token made for another
+    /// service (RFC 8725 §3.9).
+    audience: []const u8,
+    other_audiences: []const []const u8 = &.{},
+
+    /// What a token of this issuer is held to: its algorithms, its name and
+    /// its audiences. The caller adds the rest (`typ`, `leeway`, `required`).
+    pub fn validation(i: *const Issuer) Validation {
+        return .{ .algorithms = i.algorithms, .issuer = i.issuer, .audience = i.audience, .other_audiences = i.other_audiences };
+    }
+};
+
+pub const IssuerError = jws.InspectError || error{
+    /// The payload is not a JSON object, or its `iss` is not a string.
+    InvalidClaims,
+    /// The token names no issuer.
+    MissingClaim,
+    /// It names one that is not among the caller's.
+    WrongIssuer,
+    /// A compact JWE, whose issuer is read once it is decrypted
+    /// (`decryptNested`).
+    Encrypted,
+};
+
+/// The caller's own entry for the issuer `token` names, the first of
+/// `issuers` with that name. Nothing is verified: the token has only said
+/// which entry to try. Then `verify` with that entry's keys and its
+/// `validation()` decides, and checks `iss` again:
+///
+///     const from = try jwt.issuerIn(token, &issuers, .literal("16KiB"), &scratch);
+///     const verified = try jwt.verify(Claims, token, from.keys, from.validation(), now, &scratch);
+///
+/// `scratch` holds at least `jws.scratchLength(token.len)` bytes, free again
+/// when this returns.
+pub fn issuerIn(token: []const u8, issuers: []const Issuer, max_bytes: jws.Bytes, scratch: []u8) IssuerError!*const Issuer {
+    const named = try claimedIssuer(token, max_bytes, scratch);
+    for (issuers) |*issuer| if (std.mem.eql(u8, issuer.issuer, named)) return issuer;
+    return error.WrongIssuer;
+}
+
+/// What a compact JWS says its issuer is, unverified: only to look up which
+/// issuer's keys to verify it with, as `issuerIn` does, by a caller that keeps
+/// its issuers another way. Never a reason to believe it. Lives in `scratch`.
+pub fn claimedIssuer(token: []const u8, max_bytes: jws.Bytes, scratch: []u8) (jws.InspectError || error{ InvalidClaims, MissingClaim, Encrypted })![]const u8 {
+    if (std.mem.count(u8, token, ".") == 4) return error.Encrypted;
+    const read = try jws.inspect(token, max_bytes, scratch);
+    var fixed: std.heap.FixedBufferAllocator = .init(read.rest);
+    const Claimed = struct { iss: ?strand.json.Raw = null };
+    const options: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 32 } };
+    const claimed = strand.json.parseLeaky(Claimed, fixed.allocator(), read.payload, options) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidClaims,
+    };
+    const iss = claimed.iss orelse return error.MissingClaim;
+    return iss.parse([]const u8, fixed.allocator(), .{}) catch |err| return switch (err) {
+        error.OutOfMemory => error.ScratchTooSmall,
+        else => error.InvalidClaims,
+    };
+}
+
 /// A compact JWE's content, decrypted.
 pub const Nested = struct {
     alg: jwe.KeyManagement,
@@ -254,6 +328,7 @@ pub const ContentType = enum { none, jwt, other };
 pub const Inspection = struct {
     issuer: ?[]const u8 = null,
     audience: ?[]const u8 = null,
+    other_audiences: []const []const u8 = &.{},
     subject: ?[]const u8 = null,
     typ: ?[]const u8 = null,
     required: Required = .{},
@@ -267,6 +342,7 @@ fn inspectionOf(v: Validation) Inspection {
     return .{
         .issuer = v.issuer,
         .audience = v.audience,
+        .other_audiences = v.other_audiences,
         .subject = v.subject,
         .typ = v.typ,
         .required = v.required,
@@ -405,9 +481,13 @@ fn checkRegistered(r: Registered, v: Inspection, now: std.Io.Timestamp) ClaimsEr
         const sub = r.sub orelse return error.MissingClaim;
         if (!std.mem.eql(u8, sub, subject)) return error.WrongSubject;
     }
-    if (v.audience) |audience| {
+    if (v.audience != null or v.other_audiences.len != 0) {
         if (!r.aud.present) return error.MissingClaim;
-        if (!r.aud.contains(audience)) return error.WrongAudience;
+        const named = (if (v.audience) |audience| r.aud.contains(audience) else false) or
+            for (v.other_audiences) |other| {
+                if (r.aud.contains(other)) break true;
+            } else false;
+        if (!named) return error.WrongAudience;
     } else if (r.aud.present) return error.WrongAudience;
     if (r.exp) |exp| if (today.compare(time.NumericDate.fromRaw(exp).saturatingAdd(leeway)) != .lt) return error.Expired;
     if (r.nbf) |nbf| if (today.saturatingAdd(leeway).compare(.fromRaw(nbf)) == .lt) return error.NotYetValid;

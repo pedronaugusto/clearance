@@ -136,6 +136,91 @@ test "a bearer token's principal says so, and its missing scopes are a Bearer ch
     try testing.expectEqualStrings("mcp", (try verifier.check(io, &http, arena, .{ .authorization = "Bearer at" }, &.{"mcp"})).allowed.scope.?);
 }
 
+/// A set of the one public key of `private`, under the `kid` `1`.
+fn publish(gpa: std.mem.Allocator, private: *const clearance.jwk.PrivateKey) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    try clearance.jwk.writeSet(&out.writer, &.{private.public});
+    return out.toOwnedSlice();
+}
+
+/// `Bearer` and an access token of `issuer` for `audience`, signed by `private`.
+fn authorizationOf(arena: std.mem.Allocator, private: *const clearance.jwk.PrivateKey, issuer: []const u8, audience: []const u8) ![]const u8 {
+    var out: std.Io.Writer.Allocating = .init(arena);
+    try out.writer.writeAll("Bearer ");
+    const now = Io.Clock.real.now(testing.io).toSeconds();
+    try clearance.jwt.sign(arena, testing.io, &out.writer, .{ .typ = "at+jwt", .kid = "1" }, .{
+        .iss = issuer,
+        .aud = audience,
+        .sub = "u1",
+        .client_id = "app",
+        .scope = "mcp",
+        .iat = now,
+        .exp = now + 300,
+        .jti = "j1",
+        .tenant = "t1",
+    }, try .fromJwk(private, null));
+    return out.written();
+}
+
+test "a token of a further issuer is checked with that issuer's keys and no other's" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var one = try clearance.jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .es256 }, .kid = "1" });
+    defer one.deinit();
+    var two = try clearance.jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .es256 }, .kid = "1" });
+    defer two.deinit();
+    const first_set = try publish(gpa, &one);
+    defer gpa.free(first_set);
+    const second_set = try publish(gpa, &two);
+    defer gpa.free(second_set);
+    var first: Authority = undefined;
+    try first.start(io, first_set);
+    defer first.stop(io);
+    var second: Authority = undefined;
+    try second.start(io, second_set);
+    defer second.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var first_keys = try oauth.RemoteKeySet.init(gpa, first.url, .{});
+    defer first_keys.deinit();
+    var second_keys = try oauth.RemoteKeySet.init(gpa, second.url, .{});
+    defer second_keys.deinit();
+    const verifier: bearer.Verifier = .{
+        .source = .{ .keys = .{ .set = &first_keys, .algorithms = &.{.es256} } },
+        .issuer = "https://one.example",
+        .resource = resource,
+        .other_resources = &.{"https://rs.example/"},
+        .issuers = &.{.{ .issuer = "https://two.example", .set = &second_keys, .algorithms = &.{.es256}, .audience = "api://rs" }},
+    };
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const Case = struct { signer: *const clearance.jwk.PrivateKey, issuer: []const u8, audience: []const u8, refused: ?[]const u8 };
+    for ([_]Case{
+        .{ .signer = &one, .issuer = "https://one.example", .audience = resource, .refused = null },
+        .{ .signer = &one, .issuer = "https://one.example", .audience = "https://rs.example/", .refused = null },
+        .{ .signer = &two, .issuer = "https://two.example", .audience = "api://rs", .refused = null },
+        // Either issuer signing for the other, though both keys are called `1`.
+        .{ .signer = &two, .issuer = "https://one.example", .audience = resource, .refused = "signature" },
+        .{ .signer = &one, .issuer = "https://two.example", .audience = "api://rs", .refused = "signature" },
+        // The other issuer's name for this resource.
+        .{ .signer = &one, .issuer = "https://one.example", .audience = "api://rs", .refused = "audience" },
+        .{ .signer = &two, .issuer = "https://two.example", .audience = resource, .refused = "audience" },
+        // An issuer the resource does not have is the first one's to refuse.
+        .{ .signer = &two, .issuer = "https://three.example", .audience = resource, .refused = "signature" },
+    }) |case| {
+        const outcome = try verifier.verify(io, &http, arena, .{ .authorization = try authorizationOf(arena, case.signer, case.issuer, case.audience) });
+        if (case.refused) |why| {
+            try testing.expectEqualStrings(why, outcome.refused.challenge.error_description.?);
+        } else {
+            try testing.expectEqualStrings(case.issuer, outcome.allowed.issuer);
+            try testing.expectEqualStrings("u1", outcome.allowed.subject.?);
+        }
+    }
+}
+
 test "a DPoP resource says whether it stops replay" {
     const fields = @typeInfo(bearer.Dpop).@"struct";
     const replay = std.meta.fieldIndex(bearer.Dpop, "replay").?;

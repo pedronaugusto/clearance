@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jwk.PublicKey` and `jwk.PrivateKey.of`: a key cloak holds, described by its holder, as the key a JWK would have been.
 - `jwk.PrivateKey.generate`: a new key pair for one signature or key-management algorithm, bound to it and named by its thumbprint unless a `kid` is given.
 - `jwk.writeKey` and `jwk.writeSet`: public keys written with their `kid`, `use` and `alg`, alone or as the set a `jwks_uri` answers with.
+- Several issuers, each with its own keys, algorithms and audiences: `jwt.issuerIn` returns the caller's `jwt.Issuer` a token names, whose `keys` and `validation()` (`access_token.Expected.of` for an access token) then verify it, and `jwt.claimedIssuer` reads the name alone. On a resource server, `oauth.bearer.Verifier.issuers` holds the issuers beside `issuer`, and `oauth.bearer.Principal.issuer` says whose token it was.
+- Several names for one verifier: `jwt.Validation.other_audiences`, `jwt.Inspection.other_audiences`, `access_token.Expected.other_audiences` and `oauth.bearer.Verifier.other_resources`.
 
 ## [0.8.0] - 2026-12-28
 

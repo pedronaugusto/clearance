@@ -30,10 +30,26 @@ pub const Source = union(enum) {
     introspection: *Introspector,
 };
 
+/// A further issuer whose JWT access tokens a resource takes, with the keys
+/// it alone signs with. A token is held to the entry its `iss` names and to
+/// nothing of another's.
+pub const Issuer = struct {
+    /// Its identifier: `iss`, byte for byte.
+    issuer: []const u8,
+    set: *RemoteKeySet,
+    algorithms: []const Algorithm,
+    /// What its tokens name this resource as, when that is not
+    /// `Verifier.resource` or one of its `other_resources`.
+    audience: ?[]const u8 = null,
+};
+
 /// Who the token speaks for. Strings live in the arena `verify` was given.
 pub const Principal = struct {
     /// What the token was presented as: a refusal answers in it.
     scheme: Scheme,
+    /// Who issued the token: the verifier's own text of it. A subject is
+    /// unique at its issuer alone, so with several a user is the two together.
+    issuer: []const u8 = "",
     subject: ?[]const u8 = null,
     client_id: ?[]const u8 = null,
     /// Space-separated.
@@ -125,6 +141,13 @@ pub const Verifier = struct {
     issuer: []const u8,
     /// This resource's identifier: the audience every token must name.
     resource: []const u8,
+    /// More identifiers this resource goes by: a token naming one of them is
+    /// for it too.
+    other_resources: []const []const u8 = &.{},
+    /// More issuers of JWT access tokens. A token whose `iss` is one of
+    /// theirs is verified with that one's keys and no others; every other token is
+    /// `source`'s to check, `issuer` its issuer.
+    issuers: []const Issuer = &.{},
     /// Where this resource's metadata is, named in every challenge.
     resource_metadata: ?[]const u8 = null,
     realm: ?[]const u8 = null,
@@ -207,8 +230,8 @@ pub const Verifier = struct {
             binding.dpop = proof.thumbprint;
             proved = proof;
         }
-        const outcome = switch (v.source) {
-            .keys => |k| try v.checkJwt(io, http, arena, k.set, k.algorithms, token, binding, scheme, now),
+        const outcome = if (try v.further(arena, token)) |i| try v.checkJwt(io, http, arena, i, token, binding, scheme, now) else switch (v.source) {
+            .keys => |k| try v.checkJwt(io, http, arena, .{ .issuer = v.issuer, .set = k.set, .algorithms = k.algorithms }, token, binding, scheme, now),
             .introspection => |i| try v.checkIntrospected(io, http, arena, i, token, binding, scheme, now),
         };
         if (outcome == .refused) return outcome;
@@ -220,11 +243,24 @@ pub const Verifier = struct {
         return outcome;
     }
 
-    fn checkJwt(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, set: *RemoteKeySet, algorithms: []const Algorithm, token: []const u8, binding: access_token.Binding, scheme: Scheme, now: std.Io.Timestamp) CheckError!Outcome {
+    /// The further issuer `token` names, or null: it names none of them, or is
+    /// no JWT, and `source` judges it. What it names is only which keys to try.
+    fn further(v: *const Verifier, arena: std.mem.Allocator, token: []const u8) std.mem.Allocator.Error!?Issuer {
+        if (v.issuers.len == 0) return null;
+        const scratch = try arena.alloc(u8, jws.scratchLength(token.len));
+        const named = clearance.jwt.claimedIssuer(token, v.max_token_bytes, scratch) catch |err| switch (err) {
+            // `source` refuses what is no token, and asks about an opaque one.
+            else => return null,
+        };
+        for (v.issuers) |i| if (std.mem.eql(u8, i.issuer, named)) return i;
+        return null;
+    }
+
+    fn checkJwt(v: *const Verifier, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, issuer: Issuer, token: []const u8, binding: access_token.Binding, scheme: Scheme, now: std.Io.Timestamp) CheckError!Outcome {
         const scratch = try arena.alloc(u8, jws.scratchLength(token.len));
         var want: RemoteKeySet.Want = .current;
         while (true) {
-            var lease = set.lease(io, http, want) catch |err| return switch (err) {
+            var lease = issuer.set.lease(io, http, want) catch |err| return switch (err) {
                 error.Canceled => error.Canceled,
                 error.OutOfMemory => error.OutOfMemory,
                 else => error.Unavailable,
@@ -232,9 +268,10 @@ pub const Verifier = struct {
             defer lease.release();
             var diagnostics: jws.Diagnostics = .{};
             const expected: access_token.Expected = .{
-                .algorithms = algorithms,
-                .issuer = v.issuer,
-                .audience = v.resource,
+                .algorithms = issuer.algorithms,
+                .issuer = issuer.issuer,
+                .audience = issuer.audience orelse v.resource,
+                .other_audiences = if (issuer.audience == null) v.other_resources else &.{},
                 .leeway = v.leeway,
                 .binding = binding,
                 .max_bytes = v.max_token_bytes,
@@ -251,6 +288,7 @@ pub const Verifier = struct {
             // The strings live in `scratch`, the arena's; none in the keys.
             return .{ .allowed = .{
                 .scheme = scheme,
+                .issuer = issuer.issuer,
                 .subject = verified.registered.sub,
                 .client_id = verified.access.client_id,
                 .scope = verified.access.scope,
@@ -291,8 +329,11 @@ pub const Verifier = struct {
         if (i.iss) |iss| if (!std.mem.eql(u8, iss, v.issuer)) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "issuer");
         // A token must name this resource: one for another would be replayed
         // here (RFC 8707, MCP's audience rule).
-        if (!i.hasAudience(v.resource)) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "audience");
-        return .{ .allowed = .{ .scheme = scheme, .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop } };
+        const named = i.hasAudience(v.resource) or for (v.other_resources) |other| {
+            if (i.hasAudience(other)) break true;
+        } else false;
+        if (!named) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "audience");
+        return .{ .allowed = .{ .scheme = scheme, .issuer = v.issuer, .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop } };
     }
 
     /// `refusal` for a token that is none, or not valid here.
