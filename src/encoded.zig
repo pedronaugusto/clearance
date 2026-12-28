@@ -131,7 +131,7 @@ pub const PrivateError = error{
 /// A private key from PEM or DER, described by `about`: PKCS#8 (`PRIVATE KEY`,
 /// `ENCRYPTED PRIVATE KEY`), PKCS#1 (`RSA PRIVATE KEY`) or SEC 1 (`EC PRIVATE
 /// KEY`). What `cloak.PrivateKey.pkcs8` and `encryptedPkcs8` write is read
-/// back here. `jws.Signer.fromJwk` signs with it, `jwe.Key.fromJwk` decrypts.
+/// back here. `jws.Signer.fromJwk` signs with it, `jwe.DecryptionKey.fromJwk` decrypts.
 pub fn privateKey(gpa: std.mem.Allocator, bytes: []const u8, about: jwk.About, options: PrivateOptions) PrivateError!jwk.PrivateKey {
     const key = cloak.PrivateKey.parse(gpa, bytes, .{ .passphrase = options.passphrase, .bytes = options.max_bytes }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,

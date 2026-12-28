@@ -45,6 +45,22 @@ pub fn main(init: std.process.Init) !void {
     }, .{ .hmac = .{ .alg = .hs256, .secret = &secret } });
     // --- README:sign ---
 
+    // --- README:keys ---
+    // A key pair for one algorithm. Its name is its thumbprint, unless one is given.
+    var signing = try clearance.jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .es256 } });
+    defer signing.deinit();
+    // What a `jwks_uri` answers with: the public half, its `kid`, `use` and `alg`.
+    var published: std.Io.Writer.Allocating = .init(gpa);
+    defer published.deinit();
+    try clearance.jwk.writeSet(&published.writer, &.{signing.public});
+    // What is kept: the private half under a passphrase, and read again.
+    const sealed = try signing.key.encryptedPkcs8(gpa, io, "a long passphrase", .{});
+    defer gpa.free(sealed);
+    var again = try clearance.encoded.privateKey(gpa, sealed, .{ .algorithm = .es256 }, .{ .passphrase = "a long passphrase" });
+    defer again.deinit();
+    // --- README:keys ---
+    std.debug.assert(std.mem.eql(u8, signing.public.kid.?, again.public.kid.?));
+
     var hmac_key = clearance.Key.hmac(&secret);
     hmac_key.kid = "hmac-1";
     const verified = try jwt.verify(Claims, token.written(), &.{hmac_key}, .{

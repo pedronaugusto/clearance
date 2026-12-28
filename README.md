@@ -85,9 +85,8 @@ the header, the registered claims, the claims as `Claims` and the key that
 verified the token, or the error naming the check that refused it.
 
 Signing, here with an HMAC secret (a private JWK signs RS, PS, ES, EdDSA and ML-DSA
-tokens the same way, read by `jwk.PrivateKey.parse` and given as
-`jws.Signer.fromJwk(&private, null)`, as does a cloak private key read from
-PEM or DER):
+tokens the same way, read by `jwk.PrivateKey.parse`, or from PEM or DER by
+`encoded.privateKey`, and given as `jws.Signer.fromJwk(&private, null)`):
 
 <!-- BEGIN GENERATED zig build docs -- sign -->
 ```zig
@@ -104,6 +103,31 @@ try jwt.sign(gpa, io, &token.writer, .{ .kid = "hmac-1" }, .{
 }, .{ .hmac = .{ .alg = .hs256, .secret = &secret } });
 ```
 <!-- END GENERATED -->
+
+Keys are made and published, and kept as files other programs read:
+
+<!-- BEGIN GENERATED zig build docs -- keys -->
+```zig
+const clearance = @import("clearance");
+
+// A key pair for one algorithm. Its name is its thumbprint, unless one is given.
+var signing = try clearance.jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .es256 } });
+defer signing.deinit();
+// What a `jwks_uri` answers with: the public half, its `kid`, `use` and `alg`.
+var published: std.Io.Writer.Allocating = .init(gpa);
+defer published.deinit();
+try clearance.jwk.writeSet(&published.writer, &.{signing.public});
+// What is kept: the private half under a passphrase, and read again.
+const sealed = try signing.key.encryptedPkcs8(gpa, io, "a long passphrase", .{});
+defer gpa.free(sealed);
+var again = try clearance.encoded.privateKey(gpa, sealed, .{ .algorithm = .es256 }, .{ .passphrase = "a long passphrase" });
+defer again.deinit();
+```
+<!-- END GENERATED -->
+
+`encoded.publicKey` reads a `PUBLIC KEY`, and `encoded.certificateKey` the key of
+a certificate, from PEM or DER. A certificate's key is only that: check its chain
+with cloak before trusting the name in it.
 
 A client finds an authorization server and the keys it signs with (the
 `discover` example runs this against live providers):

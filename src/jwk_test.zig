@@ -151,3 +151,91 @@ test "RFC 9964: an AKP key is kept only with its ML-DSA alg and a public key of 
     try expect.failure(error.InvalidKey, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\",\"priv\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}", .{}));
     try expect.failure(error.InvalidKey, jwk.PrivateKey.parse(gpa, "{\"kty\":\"AKP\",\"alg\":\"ML-DSA-44\",\"pub\":\"" ++ pub44 ++ "\",\"priv\":\"AAAA\"}", .{}));
 }
+
+test "a published key has its kid, use and alg after the members its thumbprint covers" {
+    // RFC 8037 A.2's key; its thumbprint is A.3's.
+    const x = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
+    var bytes: [32]u8 = undefined;
+    _ = try base64url.decode(&bytes, x);
+    var public = try jwk.PublicKey.of(gpa, .{ .ed25519 = &bytes }, .{ .algorithm = .eddsa });
+    defer public.deinit();
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try jwk.writeKey(&out.writer, public.key);
+    const published = "{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"" ++ x ++ "\",\"kid\":\"kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k\",\"use\":\"sig\",\"alg\":\"EdDSA\"}";
+    try std.testing.expectEqualStrings(published, out.written());
+
+    out.clearRetainingCapacity();
+    public.key.kid = "a \"name\"";
+    public.key.alg = null;
+    try jwk.writeSet(&out.writer, &.{ public.key, public.key });
+    const one = "{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"" ++ x ++ "\",\"kid\":\"a \\\"name\\\"\",\"use\":\"sig\"}";
+    try std.testing.expectEqualStrings("{\"keys\":[" ++ one ++ "," ++ one ++ "]}", out.written());
+
+    // A secret is in no published set, and a refusal writes nothing.
+    out.clearRetainingCapacity();
+    const secret: [32]u8 = @splat(7);
+    try expect.failure(error.NotPublic, jwk.writeSet(&out.writer, &.{ public.key, .hmac(&secret) }));
+    public.key.kid = "\xff";
+    try expect.failure(error.InvalidKid, jwk.writeSet(&out.writer, &.{public.key}));
+    try expect.failure(error.InvalidKid, jwk.writeKey(&out.writer, public.key));
+    try expect.equal(@as(usize, 0), out.written().len);
+}
+
+test "a key made for an algorithm signs with it alone, and its published set verifies" {
+    const io = std.testing.io;
+    const jws = @import("jws.zig");
+    const Algorithm = @import("Algorithm.zig").Algorithm;
+    inline for ([_]Algorithm{ .es256, .es384, .es512, .eddsa, .ed25519, .ml_dsa_44, .ps256 }) |alg| {
+        var private = try jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = alg } });
+        defer private.deinit();
+        try expect.equal(alg, private.public.alg.?);
+        var name: [43]u8 = undefined;
+        try std.testing.expectEqualStrings(base64url.encodeInto(&name, &jwk.thumbprint(private.public)), private.public.kid.?);
+
+        var published: std.Io.Writer.Allocating = .init(gpa);
+        defer published.deinit();
+        try jwk.writeSet(&published.writer, &.{private.public});
+        var set = try jwk.KeySet.parse(gpa, published.written(), .{});
+        defer set.deinit();
+        try expect.equal(@as(usize, 1), set.keys.len);
+        try expect.equal(@as(usize, 0), set.skippedTotal());
+
+        var token: std.Io.Writer.Allocating = .init(gpa);
+        defer token.deinit();
+        try jws.sign(gpa, io, &token.writer, .{ .kid = private.public.kid }, "made here", try .fromJwk(&private, null));
+        const scratch = try gpa.alloc(u8, jws.scratchLength(token.written().len));
+        defer gpa.free(scratch);
+        const verified = try jws.verify(token.written(), set.keys, .{ .algorithms = &.{alg} }, scratch);
+        try std.testing.expectEqualStrings("made here", verified.payload);
+        try expect.failure(error.InvalidKey, jws.Signer.fromJwk(&private, .hs256));
+    }
+}
+
+test "a key made to be encrypted to is published for encryption, and is no signing key" {
+    const io = std.testing.io;
+    var private = try jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .key_management = .ecdh_es_a256kw }, .curve = .x25519, .kid = "enc-1" });
+    defer private.deinit();
+    var published: std.Io.Writer.Allocating = .init(gpa);
+    defer published.deinit();
+    try jwk.writeKey(&published.writer, private.public);
+    try std.testing.expect(std.mem.endsWith(u8, published.written(), "\",\"kid\":\"enc-1\",\"use\":\"enc\",\"alg\":\"ECDH-ES+A256KW\"}"));
+    var set = try jwk.KeySet.parse(gpa, published.written(), .{ .purpose = .encryption });
+    defer set.deinit();
+    try expect.equal(.ecdh_es_a256kw, set.keys[0].management.?);
+    try expect.failure(error.NotForSignatures, readForSigning(published.written()));
+    try expect.failure(error.InvalidKey, @import("jws.zig").Signer.fromJwk(&private, null));
+}
+
+fn readForSigning(document: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    _ = try jwk.readPublic(arena.allocator(), document, .signatures, 2048);
+}
+
+test "a shared secret is not a key to make" {
+    const io = std.testing.io;
+    try expect.failure(error.SecretKey, jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .hs256 } }));
+    try expect.failure(error.SecretKey, jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .key_management = .a256kw } }));
+    try expect.failure(error.SecretKey, jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .key_management = .dir } }));
+}

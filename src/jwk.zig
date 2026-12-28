@@ -501,12 +501,90 @@ pub const PrivateKey = struct {
         return .{ .key = key.retain(), .public = public, .arena = arena };
     }
 
+    /// A new key pair for one algorithm, bound to it, drawn by cloak from
+    /// `io`'s secure randomness. `public` is what a verifier or a sender is
+    /// given (`writeKey`, `writeSet`); `key` is what is kept, and written to be
+    /// read again by `cloak.PrivateKey.encryptedPkcs8` or `pkcs8` and
+    /// `encoded.privateKey`.
+    pub fn generate(gpa: std.mem.Allocator, io: std.Io, new: New) GenerateError!PrivateKey {
+        const kind, var about: About = try new.kind();
+        about.kid = new.kid;
+        const key = try cloak.PrivateKey.generate(gpa, io, kind);
+        defer key.deinit();
+        return of(gpa, key, about) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            // The kind was chosen for the algorithm, and cloak checked the numbers.
+            error.UnsupportedKey, error.InvalidAlgorithm, error.InvalidKey => error.GenerationFailed,
+        };
+    }
+
     pub fn deinit(private: *PrivateKey) void {
         private.key.deinit();
         private.arena.deinit();
         private.* = undefined;
     }
 };
+
+/// The key `PrivateKey.generate` makes.
+pub const New = struct {
+    algorithm: For,
+    /// As `About.kid`: null names the key by its thumbprint.
+    kid: ?[]const u8 = null,
+    /// An RSA key's modulus.
+    rsa: cloak.PrivateKey.RsaSize = .@"2048",
+    /// The curve of a key for ECDH-ES.
+    curve: AgreementCurve = .p256,
+
+    /// What the key is for: signing, or being encrypted to.
+    pub const For = union(enum) { signature: Algorithm, key_management: KeyManagement };
+
+    /// The curves ECDH-ES agrees on (RFC 7518 §4.6, RFC 8037 §3.2).
+    pub const AgreementCurve = enum { p256, p384, p521, x25519 };
+
+    fn kind(new: New) error{SecretKey}!struct { cloak.PrivateKey.Kind, About } {
+        switch (new.algorithm) {
+            .signature => |alg| {
+                const about: About = .{ .algorithm = alg };
+                return switch (alg) {
+                    .hs256, .hs384, .hs512 => error.SecretKey,
+                    .rs256, .rs384, .rs512, .ps256, .ps384, .ps512 => .{ .{ .rsa = new.rsa }, about },
+                    .es256 => .{ .p256, about },
+                    .es384 => .{ .p384, about },
+                    .es512 => .{ .p521, about },
+                    .eddsa, .ed25519 => .{ .ed25519, about },
+                    .ml_dsa_44 => .{ .mldsa44, about },
+                    .ml_dsa_65 => .{ .mldsa65, about },
+                    .ml_dsa_87 => .{ .mldsa87, about },
+                };
+            },
+            .key_management => |alg| {
+                const about: About = .{ .purpose = .encryption, .management = alg };
+                return switch (alg.kind()) {
+                    .rsa => .{ .{ .rsa = new.rsa }, about },
+                    .agreement => switch (new.curve) {
+                        .p256 => .{ .p256, about },
+                        .p384 => .{ .p384, about },
+                        .p521 => .{ .p521, about },
+                        .x25519 => .{ .x25519, about },
+                    },
+                    .wrap, .gcm_wrap, .direct, .password => error.SecretKey,
+                };
+            },
+        }
+    }
+};
+
+/// Why no key was made.
+pub const GenerateError = error{
+    /// The algorithm takes a shared secret and no key pair: an HMAC secret is
+    /// as many random bytes as its hash (RFC 7518 §3.2), the caller's to draw
+    /// and share.
+    SecretKey,
+    /// The system's secure random source failed.
+    EntropyUnavailable,
+    /// The random source gave no key: it is not random.
+    GenerationFailed,
+} || std.mem.Allocator.Error || std.Io.Cancelable;
 
 /// A member's base64url text, read in place: the JSON string's contents when
 /// it has no escape (no key member needs one), else null.
@@ -769,6 +847,65 @@ fn bitLength(big_endian: []const u8) usize {
 pub fn writePublic(w: *std.Io.Writer, key: Key) (std.Io.Writer.Error || error{NotPublic})!void {
     if (key.material == .hmac) return error.NotPublic;
     try writeRequired(WriterSink{ .w = w }, key);
+    try w.writeByte('}');
+}
+
+/// Why no key was written.
+pub const WriteError = error{
+    /// A secret (`oct`) key: nothing publishes one.
+    NotPublic,
+    /// The `kid` is not UTF-8, which JSON cannot hold.
+    InvalidKid,
+} || std.Io.Writer.Error;
+
+/// Writes a public key as others are to read it: its required members, then
+/// its `kid`, `use` and `alg` when it has them. A `Key` holds no private
+/// number, so of a private key (`PrivateKey.public`) this is the half that
+/// may be shown. `writePublic` writes the required members alone, as a
+/// token's `jwk` has them.
+pub fn writeKey(w: *std.Io.Writer, key: Key) WriteError!void {
+    try writable(key);
+    try writeDescribed(w, key);
+}
+
+/// Writes `{"keys":[...]}`, what a `jwks_uri` answers with, each key as
+/// `writeKey` writes it. Nothing is written when one of them cannot be. Two
+/// keys of one `kid` and kind are both left out by a careful reader
+/// (`Skip.duplicate`): a new key needs a name of its own, which a thumbprint
+/// is.
+pub fn writeSet(w: *std.Io.Writer, keys: []const Key) WriteError!void {
+    for (keys) |key| try writable(key);
+    try w.writeAll("{\"keys\":[");
+    for (keys, 0..) |key, i| {
+        if (i != 0) try w.writeByte(',');
+        try writeDescribed(w, key);
+    }
+    try w.writeAll("]}");
+}
+
+fn writable(key: Key) error{ NotPublic, InvalidKid }!void {
+    if (key.material == .hmac) return error.NotPublic;
+    if (key.kid) |kid| if (!std.unicode.utf8ValidateSlice(kid)) return error.InvalidKid;
+}
+
+fn writeDescribed(w: *std.Io.Writer, key: Key) WriteError!void {
+    try writeRequired(WriterSink{ .w = w }, key);
+    if (key.kid) |kid| {
+        try w.writeAll(",\"kid\":");
+        strand.json.writeString(w, kid, .refuse) catch |err| return switch (err) {
+            error.WriteFailed => error.WriteFailed,
+            error.InvalidUtf8 => error.InvalidKid,
+        };
+    }
+    switch (key.use) {
+        .any => {},
+        .sig => try w.writeAll(",\"use\":\"sig\""),
+        .enc => try w.writeAll(",\"use\":\"enc\""),
+    }
+    // An AKP key's `alg` is one of its required members.
+    const alg: ?[]const u8 = if (key.material == .akp) null else if (key.alg) |a| a.name() else if (key.management) |m| m.name() else null;
+    if (alg) |name| try w.print(",\"alg\":\"{s}\"", .{name});
+    try w.writeByte('}');
 }
 
 pub const PublicError = error{
@@ -826,6 +963,7 @@ pub fn readPublic(arena: std.mem.Allocator, document: []const u8, purpose: Purpo
 pub fn thumbprint(key: Key) [32]u8 {
     var hash: std.crypto.hash.sha2.Sha256 = .init(.{});
     writeRequired(HashSink{ .hash = &hash }, key) catch |err| switch (err) {};
+    hash.update("}");
     return hash.finalResult();
 }
 
@@ -869,6 +1007,8 @@ fn putEncoded(sink: anytype, bytes: []const u8) @TypeOf(sink).Error!void {
     }
 }
 
+/// The object's opening brace and the key's required members: the caller
+/// closes it, after more members or none.
 fn writeRequired(sink: anytype, key: Key) @TypeOf(sink).Error!void {
     switch (key.material) {
         .rsa => |rsa| {
@@ -876,7 +1016,7 @@ fn writeRequired(sink: anytype, key: Key) @TypeOf(sink).Error!void {
             try putEncoded(sink, rsa.e);
             try sink.put("\",\"kty\":\"RSA\",\"n\":\"");
             try putEncoded(sink, rsa.n);
-            try sink.put("\"}");
+            try sink.put("\"");
         },
         .ec => |ec| {
             const width = (ec.point.len - 1) / 2;
@@ -888,12 +1028,12 @@ fn writeRequired(sink: anytype, key: Key) @TypeOf(sink).Error!void {
             try putEncoded(sink, ec.point[1..][0..width]);
             try sink.put("\",\"y\":\"");
             try putEncoded(sink, ec.point[1 + width ..]);
-            try sink.put("\"}");
+            try sink.put("\"");
         },
         .okp => |okp| {
             try sink.put(if (okp.curve == .ed25519) "{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"" else "{\"crv\":\"X25519\",\"kty\":\"OKP\",\"x\":\"");
             try putEncoded(sink, okp.x);
-            try sink.put("\"}");
+            try sink.put("\"");
         },
         // RFC 9964 §6: `alg`, `kty`, `pub`.
         .akp => |akp| {
@@ -901,12 +1041,12 @@ fn writeRequired(sink: anytype, key: Key) @TypeOf(sink).Error!void {
             try sink.put(Algorithm.ofMlDsa(akp.level).name());
             try sink.put("\",\"kty\":\"AKP\",\"pub\":\"");
             try putEncoded(sink, akp.public);
-            try sink.put("\"}");
+            try sink.put("\"");
         },
         .hmac => |secret| {
             try sink.put("{\"k\":\"");
             try putEncoded(sink, secret);
-            try sink.put("\",\"kty\":\"oct\"}");
+            try sink.put("\",\"kty\":\"oct\"");
         },
     }
 }
