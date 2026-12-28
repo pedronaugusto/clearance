@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
 ### Breaking
 
 - Pins uplink 0.15.0, whose `uplink.Client` `clearance.oauth` takes. Migration: a program that names uplink itself moves its own pin to 0.15.0 with this one, or its client is another type than the one `clearance.oauth` takes; what changes in uplink is in its own changelog.
