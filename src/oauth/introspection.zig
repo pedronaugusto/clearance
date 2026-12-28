@@ -37,6 +37,10 @@ pub const Introspection = struct {
     aud: []const []const u8 = &.{},
     iss: ?[]const u8 = null,
     jti: ?[]const u8 = null,
+    /// How the user signed in (their authentication context class) and when,
+    /// in seconds since the epoch (RFC 9470 §6.2).
+    acr: ?[]const u8 = null,
+    auth_time: ?i64 = null,
     /// Whether the token is bound (`cnf`, RFC 7800): a DPoP or mTLS token,
     /// usable only with the binding proved.
     bound: bool = false,
@@ -71,6 +75,8 @@ const Wire = struct {
     aud: ?strand.json.Raw = null,
     iss: ?[]const u8 = null,
     jti: ?[]const u8 = null,
+    acr: ?[]const u8 = null,
+    auth_time: ?i64 = null,
     cnf: ?strand.json.Raw = null,
 };
 
@@ -184,7 +190,7 @@ fn readObject(arena: std.mem.Allocator, owned: []const u8) ReadError!Introspecti
         i.jkt = digest(c.jkt);
         i.x5t_s256 = digest(c.@"x5t#S256");
     }
-    inline for (.{ "scope", "client_id", "username", "token_type", "exp", "iat", "nbf", "sub", "iss", "jti" }) |name| {
+    inline for (.{ "scope", "client_id", "username", "token_type", "exp", "iat", "nbf", "sub", "iss", "jti", "acr", "auth_time" }) |name| {
         @field(i, name) = @field(wire, name);
     }
     if (wire.aud) |raw| {

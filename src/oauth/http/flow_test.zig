@@ -272,3 +272,34 @@ test "a signed answer is asked for, verified, and its code spent; an unsigned on
         try expect.failure(error.MissingResponse, flow.finishSigned(gpa, io, &http, plain, signed, .{}));
     }
 }
+
+test "a sign-in asked for with a max_age holds the ID token's auth_time to the request" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    const server: oauth.metadata.AuthorizationServer = .{ .issuer = "https://as.example", .authorization_endpoint = "https://as.example/authorize" };
+    var private = try clearance.jwk.PrivateKey.parse(gpa, private_jwk, .{});
+    defer private.deinit();
+    var url: std.Io.Writer.Allocating = .init(gpa);
+    defer url.deinit();
+    var flow = try oauth.AuthorizationFlow.begin(gpa, io, &server, .{ .id = "app" }, .{ .redirect_uri = "https://app.example/cb", .acr_values = "gold", .max_age = 0 }, &url.writer);
+    defer flow.deinit();
+    try testing.expect(std.mem.endsWith(u8, url.written(), "&acr_values=gold&max_age=0"));
+    const begun: i64 = @intCast(@divFloor(flow.begun.nanoseconds, std.time.ns_per_s)); // safe: the clock's seconds fit
+    const Case = struct { auth_time: ?i64, err: ?anyerror };
+    for ([_]Case{
+        // Signed in after the request, the token read half a minute later.
+        .{ .auth_time = begun + 10, .err = null },
+        .{ .auth_time = begun - 5, .err = error.AuthenticationTooOld },
+        .{ .auth_time = null, .err = error.AuthenticationTooOld },
+    }) |case| {
+        var token: std.Io.Writer.Allocating = .init(gpa);
+        defer token.deinit();
+        try clearance.jwt.sign(gpa, io, &token.writer, .{}, .{ .iss = @as([]const u8, "https://as.example"), .sub = @as([]const u8, "u1"), .aud = @as([]const u8, "app"), .iat = begun + 11, .exp = begun + 600, .auth_time = case.auth_time }, .{ .private = .{ .alg = .es256, .key = private.key } });
+        var set = try oauth.TokenSet.init(gpa, .{ .access_token = "at", .id_token = token.written() });
+        defer set.deinit();
+        var scratch: [8192]u8 = undefined;
+        const now: Io.Timestamp = .{ .nanoseconds = flow.begun.nanoseconds + (30 * std.time.ns_per_s) };
+        const result = flow.verifyIdToken(void, &set, &.{private.public}, &.{.es256}, now, &scratch);
+        if (case.err) |err| try expect.failure(err, result) else _ = try result;
+    }
+}

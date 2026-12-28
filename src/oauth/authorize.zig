@@ -30,6 +30,13 @@ pub const Request = struct {
     dpop_jkt: ?[]const u8 = null,
     /// How the answer comes back; null is the redirect's query.
     response_mode: ?ResponseMode = null,
+    /// The authentication context classes asked for, space-separated, the
+    /// most wanted first (OpenID Connect Core §3.1.2.1, RFC 9470 §4). A
+    /// server may sign the user in at another: `acr` says which.
+    acr_values: ?[]const u8 = null,
+    /// Ask the user to sign in again when they last did more seconds ago than
+    /// this (OpenID Connect Core §3.1.2.1, RFC 9470 §4).
+    max_age: ?u32 = null,
     /// Any further parameters (`prompt`, `login_hint`...), written last.
     extra: []const form.Pair = &.{},
 };
@@ -107,7 +114,11 @@ pub const Params = struct {
     /// client's authentication when that carries it.
     client_id: bool = true,
     at: usize = 0,
+    /// Private: `max_age` written out.
+    digits: [10]u8 = undefined,
 
+    /// The next parameter, its value good for as long as `it` stays where it
+    /// is.
     pub fn next(it: *Params) ?form.Pair {
         const r = it.request;
         const fixed_count = 6;
@@ -138,6 +149,8 @@ pub const Params = struct {
                 .{ "nonce", r.nonce },
                 .{ "dpop_jkt", r.dpop_jkt },
                 .{ "response_mode", if (r.response_mode) |mode| mode.name() else null },
+                .{ "acr_values", r.acr_values },
+                .{ "max_age", if (r.max_age) |seconds| it.digits[0..std.fmt.printInt(&it.digits, seconds, 10, .lower, .{})] else null },
             };
             if (k < optional.len) {
                 const name, const value = optional[k];
@@ -310,9 +323,9 @@ test "the authorization URL carries PKCE, the resources and the endpoint's own q
 }
 
 test "the parameters are one list: every member once, in order, client_id left out when asked" {
-    const request: Request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x", .scope = "a", .resources = &.{ "r1", "r2" }, .nonce = "n", .dpop_jkt = "j", .response_mode = .form_post, .extra = &.{.{ .name = "prompt", .value = "login" }} };
+    const request: Request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x", .scope = "a", .resources = &.{ "r1", "r2" }, .nonce = "n", .dpop_jkt = "j", .response_mode = .form_post, .acr_values = "gold silver", .max_age = 4_294_967_295, .extra = &.{.{ .name = "prompt", .value = "login" }} };
     var it: Params = .{ .request = request, .client_id = false };
-    const names = [_][]const u8{ "response_type", "redirect_uri", "state", "code_challenge", "code_challenge_method", "scope", "resource", "resource", "nonce", "dpop_jkt", "response_mode", "prompt" };
+    const names = [_][]const u8{ "response_type", "redirect_uri", "state", "code_challenge", "code_challenge_method", "scope", "resource", "resource", "nonce", "dpop_jkt", "response_mode", "acr_values", "max_age", "prompt" };
     for (names) |n| try std.testing.expectEqualStrings(n, it.next().?.name);
     try expect.equal(@as(?form.Pair, null), it.next());
     var bare: Params = .{ .request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" } };
@@ -371,4 +384,11 @@ test "a request object by value: client_id and request, response_type always, sc
     plain.scope = "files:read";
     try writeSignedUrl(&out.writer, "https://server.example.com/authorize?tenant=a", plain, "e.y.j");
     try std.testing.expectEqualStrings("https://server.example.com/authorize?tenant=a&client_id=s6BhdRkqt3&response_type=code&request=e.y.j", out.written());
+}
+
+test "RFC 9470 §4's request for a stronger or later sign-in" {
+    var buffer: [512]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    try writeUrl(&w, "https://as.example/authorize", .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x", .acr_values = "myACR", .max_age = 0 });
+    try std.testing.expect(std.mem.endsWith(u8, w.buffered(), "&acr_values=myACR&max_age=0"));
 }

@@ -59,6 +59,20 @@ pub const Principal = struct {
     /// The DPoP key the token is bound to, when it was presented with its
     /// proof.
     jkt: ?[32]u8 = null,
+    /// How the user signed in, as their authentication context class, and
+    /// when, in seconds since the epoch; null where the token does not say.
+    acr: ?[]const u8 = null,
+    auth_time: ?i64 = null,
+};
+
+/// How a user must have signed in for a request (RFC 9470).
+pub const Authentication = struct {
+    /// The authentication context classes taken, the most wanted first;
+    /// empty takes any, and a token that names none.
+    acr_values: []const []const u8 = &.{},
+    /// How long ago the user may have signed in at most, in whole seconds;
+    /// null is any time, or none said.
+    max_age: ?std.Io.Duration = null,
 };
 
 /// What of the request the check reads.
@@ -191,6 +205,30 @@ pub const Verifier = struct {
         if (access_token.hasScopes(p.scope, scopes)) return null;
         const needed = try std.mem.join(arena, " ", scopes);
         return try v.refusal(arena, .forbidden, p.scheme, .insufficient_scope, null, needed);
+    }
+
+    /// Whether `p`, whom `verify` allowed, signed in as `required` says: null
+    /// when they did, otherwise the 401 that has the client ask for a new
+    /// sign-in (RFC 9470 §3), in the scheme the token was presented with. What
+    /// the token does not say does not meet a requirement. Like `grants` it
+    /// asks nothing of the network. The refusal lives in `arena`.
+    pub fn authenticated(v: *const Verifier, arena: std.mem.Allocator, p: *const Principal, required: Authentication, now: std.Io.Timestamp) std.mem.Allocator.Error!?Refusal {
+        const at_level = required.acr_values.len == 0 or for (required.acr_values) |taken| {
+            if (std.mem.eql(u8, taken, p.acr orelse break false)) break true;
+        } else false;
+        const longest: ?time.Span = if (required.max_age) |age| time.wholeSeconds(age, .down) else null;
+        const in_time = if (longest) |age| blk: {
+            const at: time.NumericDate = .fromRaw(p.auth_time orelse break :blk false);
+            const since = at.saturatingDurationTo(.fromRaw(time.unixSeconds(now)));
+            break :blk since.compare(age.saturatingAdd(time.wholeSeconds(v.leeway, .down))) != .gt;
+        } else true;
+        if (at_level and in_time) return null;
+        var refused = try v.refusal(arena, .unauthorized, p.scheme, .insufficient_user_authentication, null, null);
+        const named = if (refused.dpop) |*d| (if (p.scheme == .dpop) d else &refused.challenge) else &refused.challenge;
+        // All that is asked for, for one new sign-in to meet.
+        if (required.acr_values.len != 0) named.acr_values = try std.mem.join(arena, " ", required.acr_values);
+        if (longest) |age| named.max_age = std.math.cast(u32, age.raw()) orelse std.math.maxInt(u32);
+        return refused;
     }
 
     /// Checks `request` for a token valid here, whatever it grants: a bearer
@@ -334,6 +372,8 @@ pub const Verifier = struct {
                 .scope = verified.access.scope,
                 .expires_at = verified.registered.exp,
                 .jkt = binding.dpop,
+                .acr = verified.access.acr,
+                .auth_time = verified.access.auth_time,
             } } };
         }
     }
@@ -373,7 +413,7 @@ pub const Verifier = struct {
             if (i.hasAudience(other)) break true;
         } else false;
         if (!named) return v.refuse(arena, .unauthorized, scheme, .invalid_token, "audience");
-        return .{ .claims = i.json, .outcome = .{ .allowed = .{ .scheme = scheme, .issuer = v.issuer, .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop } } };
+        return .{ .claims = i.json, .outcome = .{ .allowed = .{ .scheme = scheme, .issuer = v.issuer, .subject = i.sub, .client_id = i.client_id, .scope = i.scope, .expires_at = i.exp, .jkt = binding.dpop, .acr = i.acr, .auth_time = i.auth_time } } };
     }
 
     /// `refusal` for a token that is none, or not valid here.

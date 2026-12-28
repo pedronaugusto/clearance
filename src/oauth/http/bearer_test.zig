@@ -330,3 +330,58 @@ test "a resource server that asks for signed introspection answers takes no othe
     defer introspector.deinit();
     try expect.failure(error.WrongForm, introspector.introspect(io, &http, arena, "t"));
 }
+
+test "a sign-in too weak or too old is a 401 that says what is asked (RFC 9470)" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var authority: Authority = undefined;
+    try authority.start(io, "{\"active\":true,\"aud\":\"" ++ resource ++ "\",\"acr\":\"silver\",\"auth_time\":1700000000}");
+    defer authority.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var introspector = try oauth.Introspector.init(gpa, authority.url, "https://as.example", .{ .id = "rs" }, .{});
+    defer introspector.deinit();
+    const verifier: bearer.Verifier = .{ .source = .{ .introspection = &introspector }, .issuer = "https://as.example", .resource = resource, .leeway = .fromSeconds(2) };
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The second time from the answers kept.
+    _ = try verifier.verify(io, &http, arena, .{ .authorization = "Bearer at" });
+    const p = (try verifier.verify(io, &http, arena, .{ .authorization = "Bearer at" })).allowed;
+    const at = struct {
+        fn at(seconds: i96) Io.Timestamp {
+            return .{ .nanoseconds = seconds * std.time.ns_per_s };
+        }
+    }.at;
+
+    for ([_]bearer.Authentication{
+        .{},
+        .{ .acr_values = &.{ "gold", "silver" } },
+        .{ .max_age = .fromSeconds(60) },
+        .{ .acr_values = &.{"silver"}, .max_age = .fromSeconds(60) },
+    }) |required| {
+        // 60 seconds after the sign-in, and the leeway more.
+        try testing.expect(try verifier.authenticated(arena, &p, required, at(1_700_000_062)) == null);
+    }
+    var buffer: [256]u8 = undefined;
+    for ([_]bearer.Authentication{
+        .{ .acr_values = &.{ "platinum", "gold" } },
+        .{ .max_age = .fromSeconds(60) },
+        .{ .acr_values = &.{"silver"}, .max_age = .fromSeconds(60) },
+    }, [_][]const u8{
+        "Bearer error=\"insufficient_user_authentication\", acr_values=\"platinum gold\"",
+        "Bearer error=\"insufficient_user_authentication\", max_age=\"60\"",
+        "Bearer error=\"insufficient_user_authentication\", acr_values=\"silver\", max_age=\"60\"",
+    }) |required, header| {
+        const refused = (try verifier.authenticated(arena, &p, required, at(1_700_000_063))).?;
+        try expect.equal(std.http.Status.unauthorized, refused.status);
+        var w: Io.Writer = .fixed(&buffer);
+        try refused.write(&w);
+        try testing.expectEqualStrings(header, w.buffered());
+    }
+    // A token that says neither meets neither.
+    const silent: bearer.Principal = .{ .scheme = .bearer };
+    try testing.expect(try verifier.authenticated(arena, &silent, .{}, at(0)) == null);
+    try testing.expect(try verifier.authenticated(arena, &silent, .{ .acr_values = &.{"silver"} }, at(0)) != null);
+    try testing.expect(try verifier.authenticated(arena, &silent, .{ .max_age = .max }, at(0)) != null);
+}

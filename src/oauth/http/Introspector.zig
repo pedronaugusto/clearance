@@ -211,7 +211,7 @@ fn evict(gpa: std.mem.Allocator, entries: *Entries, now: time.Uptime) void {
 
 fn clone(arena: std.mem.Allocator, v: Introspection) std.mem.Allocator.Error!Introspection {
     var out = v;
-    inline for (.{ "scope", "client_id", "username", "token_type", "sub", "iss", "jti" }) |name| {
+    inline for (.{ "scope", "client_id", "username", "token_type", "sub", "iss", "jti", "acr" }) |name| {
         if (@field(v, name)) |s| @field(out, name) = try arena.dupe(u8, s);
     }
     const aud = try arena.alloc([]const u8, v.aud.len);

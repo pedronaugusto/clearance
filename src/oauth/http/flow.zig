@@ -254,6 +254,10 @@ pub const AuthorizationFlow = struct {
     resources: []const []const u8,
     /// How the answer comes back, which says what `finish` is given.
     response_mode: ?authorize.ResponseMode,
+    /// The `max_age` asked for, in seconds, and when: what the ID token's
+    /// `auth_time` is held to.
+    max_age: ?u32,
+    begun: std.Io.Timestamp,
 
     pub const Begin = struct {
         /// Exactly as registered; a loopback one for a native app (RFC 8252).
@@ -276,6 +280,14 @@ pub const AuthorizationFlow = struct {
         /// How the answer comes back; null is the redirect's query. The
         /// metadata's `response_modes_supported` says what the server has.
         response_mode: ?authorize.ResponseMode = null,
+        /// The authentication context classes asked for, space-separated: a
+        /// resource's challenge names them (RFC 9470 §3). A server may sign
+        /// the user in at another, which the ID token's `acr` says.
+        acr_values: ?[]const u8 = null,
+        /// Have the user sign in again when they last did more seconds ago
+        /// than this. The ID token's `auth_time` is then required, and held
+        /// to it.
+        max_age: ?u32 = null,
         extra: []const form.Pair = &.{},
         /// Send the parameters as a signed request object (RFC 9101), and
         /// encrypted when its options say: by value from `begin`, pushed
@@ -394,6 +406,8 @@ pub const AuthorizationFlow = struct {
             .scope = request.scope,
             .resources = request.resources,
             .response_mode = request.response_mode,
+            .max_age = request.max_age,
+            .begun = std.Io.Clock.real.now(io),
         };
         pkce.random(io, &flow.state);
         if (request.nonce) {
@@ -420,6 +434,8 @@ pub const AuthorizationFlow = struct {
             .nonce = if (flow.nonce) |*n| n else null,
             .dpop_jkt = if (flow.dpop != null) jkt else null,
             .response_mode = request.response_mode,
+            .acr_values = request.acr_values,
+            .max_age = request.max_age,
             .extra = request.extra,
         };
     }
@@ -445,7 +461,7 @@ pub const AuthorizationFlow = struct {
         scratch: []u8,
     ) VerifyIdTokenError!clearance.id_token.Verified(Extra) {
         const token_text = set.id_token orelse return error.NoIdToken;
-        return clearance.id_token.verify(Extra, token_text, keys, flow.expected(set, algorithms), now, scratch);
+        return clearance.id_token.verify(Extra, token_text, keys, flow.expected(set, algorithms, now), now, scratch);
     }
 
     /// `verifyIdToken` for a client that registered encrypted ID tokens
@@ -463,12 +479,19 @@ pub const AuthorizationFlow = struct {
         scratch: []u8,
     ) VerifyNestedIdTokenError!clearance.id_token.Verified(Extra) {
         const token_text = set.id_token orelse return error.NoIdToken;
-        return clearance.id_token.verifyNested(Extra, io, token_text, decryption, keys, flow.expected(set, algorithms), now, scratch);
+        return clearance.id_token.verifyNested(Extra, io, token_text, decryption, keys, flow.expected(set, algorithms, now), now, scratch);
     }
 
     /// What this flow's ID token is held to.
-    fn expected(flow: *const AuthorizationFlow, set: *const TokenSet, algorithms: []const clearance.Algorithm) clearance.id_token.Expected {
+    fn expected(flow: *const AuthorizationFlow, set: *const TokenSet, algorithms: []const clearance.Algorithm, now: std.Io.Timestamp) clearance.id_token.Expected {
+        // Counted back from the request, not from now: with a `max_age` of 0
+        // the user signs in after it, and the token is read later still.
+        const max_age: ?std.Io.Duration = if (flow.max_age) |seconds| blk: {
+            const asked = aegis.units.Duration(.second, u32).fromRaw(seconds).toIoDuration();
+            break :blk .fromNanoseconds(asked.nanoseconds + aegis.units.clampSpan(flow.begun.durationTo(now)).nanoseconds);
+        } else null;
         return .{
+            .max_age = max_age,
             .algorithms = algorithms,
             .issuer = flow.server.issuer,
             .client_id = flow.client.id,

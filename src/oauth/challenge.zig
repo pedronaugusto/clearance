@@ -25,6 +25,13 @@ pub const Bearer = struct {
     /// RFC 9449 §7.1: the DPoP algorithms the resource accepts,
     /// space-separated; written for `DPoP` only.
     algs: ?[]const u8 = null,
+    /// RFC 9470 §3, with `insufficient_user_authentication`: the
+    /// authentication context classes the resource takes, space-separated in
+    /// its order of preference, and how many seconds ago the user may have
+    /// signed in at most. For the next authorization request, as they are
+    /// (`authorize.Request.acr_values`, `max_age`).
+    acr_values: ?[]const u8 = null,
+    max_age: ?u32 = null,
 
     pub const Scheme = enum {
         bearer,
@@ -70,6 +77,9 @@ pub fn readScheme(arena: std.mem.Allocator, values: []const []const u8, scheme: 
                 .scope = try kept(arena, c.param("scope")),
                 .resource_metadata = try kept(arena, c.param("resource_metadata")),
                 .algs = try kept(arena, c.param("algs")),
+                .acr_values = try kept(arena, c.param("acr_values")),
+                // A number that is none asks for nothing a client could do.
+                .max_age = if (c.param("max_age")) |text| std.fmt.parseUnsigned(u32, text, 10) catch null else null,
             };
         }
     }
@@ -120,6 +130,11 @@ pub fn write(w: *std.Io.Writer, challenge: Bearer) WriteError!void {
     if (challenge.scope) |v| try param(w, &first, "scope", v);
     if (challenge.resource_metadata) |v| try param(w, &first, "resource_metadata", v);
     if (challenge.scheme == .dpop) if (challenge.algs) |v| try param(w, &first, "algs", v);
+    if (challenge.acr_values) |v| try param(w, &first, "acr_values", v);
+    if (challenge.max_age) |seconds| {
+        var digits: [10]u8 = undefined;
+        try param(w, &first, "max_age", digits[0..std.fmt.printInt(&digits, seconds, 10, .lower, .{})]);
+    }
 }
 
 fn param(w: *std.Io.Writer, first: *bool, name: []const u8, value: []const u8) WriteError!void {
@@ -251,4 +266,28 @@ test "a step-up keeps what was asked and adds what is needed, each once" {
     w = .fixed(&buffer);
     try writeStepUp(&w, "a a", "");
     try testing.expectEqualStrings("a", w.buffered());
+}
+
+test "RFC 9470 §3's challenges are written and read" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var buffer: [256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    try write(&w, .{ .@"error" = .insufficient_user_authentication, .error_description = "A different authentication level is required", .acr_values = "myACR" });
+    try testing.expectEqualStrings("Bearer error=\"insufficient_user_authentication\", error_description=\"A different authentication level is required\", acr_values=\"myACR\"", w.buffered());
+    const level = (try readRefusal(a, &.{w.buffered()})).?;
+    try expect.equal(errors.Code.insufficient_user_authentication, level.@"error".?);
+    try testing.expectEqualStrings("myACR", level.acr_values.?);
+    try expect.equal(@as(?u32, null), level.max_age);
+    w = .fixed(&buffer);
+    try write(&w, .{ .@"error" = .insufficient_user_authentication, .max_age = 5 });
+    try testing.expectEqualStrings("Bearer error=\"insufficient_user_authentication\", max_age=\"5\"", w.buffered());
+    try expect.equal(@as(?u32, 5), (try readRefusal(a, &.{w.buffered()})).?.max_age);
+    w = .fixed(&buffer);
+    try write(&w, .{ .max_age = std.math.maxInt(u32) });
+    try testing.expectEqualStrings("Bearer max_age=\"4294967295\"", w.buffered());
+    for ([_][]const u8{ "Bearer max_age=\"-1\"", "Bearer max_age=\"4294967296\"", "Bearer max_age=\"\"", "Bearer max_age=soon" }) |line| {
+        try expect.equal(@as(?u32, null), (try readRefusal(a, &.{line})).?.max_age);
+    }
 }
