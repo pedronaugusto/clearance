@@ -58,6 +58,9 @@ pub const ClientMetadata = struct {
     request_object_encryption_alg: ?[]const u8 = null,
     request_object_encryption_enc: ?[]const u8 = null,
     require_signed_request_object: ?bool = null,
+    /// JARM §3: what the client has its authorization answers signed with
+    /// (`jarm.read`).
+    authorization_signed_response_alg: ?[]const u8 = null,
     /// OpenID Connect Registration §2: encrypted ID tokens and UserInfo
     /// answers (`id_token.verifyNested`, `userinfo.readEncryptedResponse`).
     id_token_encrypted_response_alg: ?[]const u8 = null,

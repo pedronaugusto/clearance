@@ -42,6 +42,8 @@ pub const dpop = @import("oauth/dpop.zig");
 /// Pushed authorization requests (RFC 9126).
 pub const par = @import("oauth/par.zig");
 pub const request_object = @import("oauth/request_object.zig");
+/// Signed authorization answers (JARM).
+pub const jarm = @import("oauth/jarm.zig");
 /// OpenID Connect's UserInfo: the claims read, the subject held.
 pub const userinfo = @import("oauth/userinfo.zig");
 /// OpenID Connect logout: the RP-initiated URL, the back-channel and

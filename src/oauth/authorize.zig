@@ -45,18 +45,38 @@ pub const ResponseMode = enum {
     /// `SameSite=Lax` or `Strict` cookie: a client that finds the request's
     /// `state` by a cookie sets that one `SameSite=None; Secure`.
     form_post,
+    /// The answer is one signed JWT (JARM), sent as the server sends an
+    /// unsigned one: for a code, in the redirect's query (JARM §2.3.4).
+    jwt,
+    /// The signed answer in the redirect's query (JARM §2.3.1).
+    query_jwt,
+    /// The signed answer POSTed, as `form_post` is (JARM §2.3.3).
+    form_post_jwt,
 
     /// The value of `response_mode`.
     pub fn name(m: ResponseMode) []const u8 {
         return switch (m) {
             .form_post => "form_post",
+            .jwt => "jwt",
+            .query_jwt => "query.jwt",
+            .form_post_jwt => "form_post.jwt",
+        };
+    }
+
+    /// Whether the answer is a signed JWT: `jarm.read` reads it, and nothing
+    /// reads one that came without.
+    pub fn signed(m: ResponseMode) bool {
+        return switch (m) {
+            .form_post => false,
+            .jwt, .query_jwt, .form_post_jwt => true,
         };
     }
 
     /// Whether the answer is a request's body, and no URL's query.
     pub fn posted(m: ResponseMode) bool {
         return switch (m) {
-            .form_post => true,
+            .form_post, .form_post_jwt => true,
+            .jwt, .query_jwt => false,
         };
     }
 };
@@ -216,6 +236,43 @@ pub fn readCallback(query: []const u8, expected: Expected, scratch: []u8) Callba
     const text = scratch[0..query.len];
     @memcpy(text, query);
     const Name = enum { code, state, iss, @"error", error_description, error_uri };
+    const values = try parameters(Name, text);
+    const state = values.get(.state) orelse return error.StateMismatch;
+    if (!pkce.same(state, expected.state)) return error.StateMismatch;
+    if (values.get(.iss)) |iss| {
+        // Compared as strings, never normalized (RFC 9207 §2.4).
+        if (!std.mem.eql(u8, iss, expected.issuer)) return error.IssuerMismatch;
+    } else if (expected.issuer_required) return error.MissingIssuer;
+    return callbackOf(.{
+        .code = values.get(.code),
+        .@"error" = values.get(.@"error"),
+        .error_description = values.get(.error_description),
+        .error_uri = values.get(.error_uri),
+    });
+}
+
+/// The answer's own members, once `state` and the issuer are checked.
+pub const Answer = struct {
+    code: ?[]const u8 = null,
+    @"error": ?[]const u8 = null,
+    error_description: ?[]const u8 = null,
+    error_uri: ?[]const u8 = null,
+};
+
+/// What `answer` comes to: a code or an error, and never both.
+pub fn callbackOf(answer: Answer) error{ Malformed, MissingCode }!Callback {
+    if (answer.@"error") |name| {
+        if (answer.code != null) return error.Malformed;
+        return .{ .refused = errors.fromParts(name, answer.error_description, answer.error_uri) orelse return error.Malformed };
+    }
+    const code = answer.code orelse return error.MissingCode;
+    if (code.len == 0) return error.MissingCode;
+    return .{ .code = code };
+}
+
+/// The form-encoded parameters in `text` that `Name` names, decoded in place;
+/// one named twice is `Malformed` (RFC 6749 §3.1), any other is passed over.
+pub fn parameters(comptime Name: type, text: []u8) error{Malformed}!std.EnumArray(Name, ?[]const u8) {
     var values: std.EnumArray(Name, ?[]const u8) = .initFill(null);
     // Split by index, so each name and value is decoded in place in `text`:
     // pieces between `&`s, empty ones skipped, a piece without `=` a name
@@ -231,19 +288,7 @@ pub fn readCallback(query: []const u8, expected: Expected, scratch: []u8) Callba
         if (values.get(which) != null) return error.Malformed;
         values.set(which, if (eq == piece.len) "" else form.decode(piece[eq + 1 ..]));
     }
-    const state = values.get(.state) orelse return error.StateMismatch;
-    if (!pkce.same(state, expected.state)) return error.StateMismatch;
-    if (values.get(.iss)) |iss| {
-        // Compared as strings, never normalized (RFC 9207 §2.4).
-        if (!std.mem.eql(u8, iss, expected.issuer)) return error.IssuerMismatch;
-    } else if (expected.issuer_required) return error.MissingIssuer;
-    if (values.get(.@"error")) |name| {
-        if (values.get(.code) != null) return error.Malformed;
-        return .{ .refused = errors.fromParts(name, values.get(.error_description), values.get(.error_uri)) orelse return error.Malformed };
-    }
-    const code = values.get(.code) orelse return error.MissingCode;
-    if (code.len == 0) return error.MissingCode;
-    return .{ .code = code };
+    return values;
 }
 
 test "the authorization URL carries PKCE, the resources and the endpoint's own query" {

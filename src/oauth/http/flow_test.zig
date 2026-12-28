@@ -234,3 +234,41 @@ test "an answer by form_post is read from the body, held to the same checks" {
     const redirect = try std.mem.print(&buffer, "https://app.example/cb?state={s}&code=c0de", .{&flow.state});
     try expect.failure(error.StateMismatch, flow.finish(gpa, io, &http, redirect, .{}));
 }
+
+test "a signed answer is asked for, verified, and its code spent; an unsigned one is not read" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var r: Recorder = undefined;
+    try r.start(io);
+    defer r.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var private = try clearance.jwk.PrivateKey.parse(gpa, private_jwk, .{});
+    defer private.deinit();
+    const signed: oauth.AuthorizationFlow.Signed = .{ .keys = &.{private.public}, .algorithms = &.{.es256} };
+    var url: std.Io.Writer.Allocating = .init(gpa);
+    defer url.deinit();
+    for ([_]oauth.authorize.ResponseMode{ .jwt, .query_jwt, .form_post_jwt }, [_][]const u8{ "jwt", "query.jwt", "form_post.jwt" }) |mode, name| {
+        url.clearRetainingCapacity();
+        var flow = try oauth.AuthorizationFlow.begin(gpa, io, &r.metadata, .{ .id = "app" }, .{ .redirect_uri = "https://app.example/cb", .response_mode = mode }, &url.writer);
+        defer flow.deinit();
+        const asked = url.written();
+        try testing.expect(std.mem.endsWith(u8, asked, name));
+        try testing.expectEqualStrings("&response_mode=", asked[asked.len - name.len - 15 ..][0..15]);
+
+        var answer: std.Io.Writer.Allocating = .init(gpa);
+        defer answer.deinit();
+        if (!mode.posted()) try answer.writer.writeAll("https://app.example/cb?");
+        try answer.writer.writeAll("response=");
+        const now: i64 = @intCast(@divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s)); // safe: the clock's seconds fit
+        try clearance.jwt.sign(gpa, io, &answer.writer, .{}, .{ .iss = r.base, .aud = @as([]const u8, "app"), .exp = now + 600, .state = @as([]const u8, &flow.state), .code = @as([]const u8, "c0de") }, .{ .private = .{ .alg = .es256, .key = private.key } });
+        try expect.failure(error.SignedAnswerAsked, flow.finish(gpa, io, &http, answer.written(), .{}));
+        var response = try flow.finishSigned(gpa, io, &http, answer.written(), signed, .{});
+        defer response.tokens.deinit();
+        try r.seen(io).says("code", "c0de");
+
+        var buffer: [256]u8 = undefined;
+        const plain = try std.mem.print(&buffer, "{s}state={s}&code=c0de", .{ if (mode.posted()) "" else "https://app.example/cb?", &flow.state });
+        try expect.failure(error.MissingResponse, flow.finishSigned(gpa, io, &http, plain, signed, .{}));
+    }
+}

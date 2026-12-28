@@ -31,6 +31,8 @@ pub const AuthorizationServer = struct {
     /// What a request's `response_mode` may be; absent, `query` and
     /// `fragment` (RFC 8414 §2).
     response_modes_supported: ?[]const []const u8 = null,
+    /// JARM §3: what the server signs its authorization answers with.
+    authorization_signing_alg_values_supported: ?[]const []const u8 = null,
     grant_types_supported: ?[]const []const u8 = null,
     token_endpoint_auth_methods_supported: ?[]const []const u8 = null,
     token_endpoint_auth_signing_alg_values_supported: ?[]const []const u8 = null,

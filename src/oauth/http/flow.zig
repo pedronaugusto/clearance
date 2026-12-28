@@ -12,6 +12,7 @@ const form = @import("uplink.wire").form;
 const metadata = @import("../metadata.zig");
 const pkce = @import("../pkce.zig");
 const authorize = @import("../authorize.zig");
+const jarm = @import("../jarm.zig");
 const client_auth = @import("../client_auth.zig");
 const token = @import("../token.zig");
 const registration = @import("../registration.zig");
@@ -481,7 +482,24 @@ pub const AuthorizationFlow = struct {
         flow.* = undefined;
     }
 
-    pub const FinishError = TokenError || authorize.CallbackError;
+    pub const FinishError = TokenError || authorize.CallbackError || error{
+        /// The request asked for a signed answer (`response_mode`), which
+        /// `finishSigned` reads.
+        SignedAnswerAsked,
+    };
+
+    pub const FinishSignedError = TokenError || jarm.ReadError;
+
+    /// What a signed answer is verified with.
+    pub const Signed = struct {
+        /// The server's own, from its `jwks_uri`.
+        keys: []const clearance.Key,
+        /// The client's registered `authorization_signed_response_alg`.
+        algorithms: []const clearance.Algorithm,
+        /// Clock skew forgiven on the answer's `exp`; at most five minutes.
+        leeway: std.Io.Duration = .zero,
+        diagnostics: ?*clearance.jws.Diagnostics = null,
+    };
 
     /// The answer's parameters in what `finish` is given.
     fn answerIn(flow: *const AuthorizationFlow, redirect: []const u8) []const u8 {
@@ -501,6 +519,7 @@ pub const AuthorizationFlow = struct {
     /// A cancel after the request has left loses the tokens, and the code is
     /// spent: a new sign-in is due.
     pub fn finish(flow: *const AuthorizationFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, redirect: []const u8, options: ExchangeOptions) FinishError!token.Response {
+        if (flow.response_mode) |mode| if (mode.signed()) return error.SignedAnswerAsked;
         const query = flow.answerIn(redirect);
         // The code is a secret until spent: decoded into wiped memory.
         var scratch = aegis.SecretBytes.init(gpa, query.len) catch return error.OutOfMemory;
@@ -512,6 +531,34 @@ pub const AuthorizationFlow = struct {
             .issuer = flow.server.issuer,
             .issuer_required = flow.server.authorization_response_iss_parameter_supported,
         }, scratch.exposeMut());
+        return flow.redeem(gpa, io, http, callback, options);
+    }
+
+    /// `finish` for a request that asked for a signed answer (JARM): `redirect`
+    /// holds a JWT the server signed for this client (`jarm.read`), with the
+    /// `state` and the code in it. An answer that came unsigned is refused
+    /// (`MissingResponse`).
+    pub fn finishSigned(flow: *const AuthorizationFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, redirect: []const u8, signed: Signed, options: ExchangeOptions) FinishSignedError!token.Response {
+        const query = flow.answerIn(redirect);
+        const length = jarm.scratchLength(query.len);
+        // The code is a secret until spent: decoded into wiped memory.
+        var scratch = aegis.SecretBytes.init(gpa, length) catch return error.OutOfMemory;
+        defer scratch.deinit(gpa);
+        // glint-ignore: Z026 -- the capacity was just allocated at this length
+        scratch.resizeWithinCapacity(length) catch unreachable;
+        const callback = try jarm.read(query, signed.keys, .{
+            .state = &flow.state,
+            .issuer = flow.server.issuer,
+            .client_id = flow.client.id,
+            .algorithms = signed.algorithms,
+            .leeway = signed.leeway,
+            .diagnostics = signed.diagnostics,
+        }, std.Io.Clock.real.now(io), scratch.exposeMut());
+        return flow.redeem(gpa, io, http, callback, options);
+    }
+
+    /// The code spent, or the server's refusal.
+    fn redeem(flow: *const AuthorizationFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, callback: authorize.Callback, options: ExchangeOptions) TokenError!token.Response {
         const code = switch (callback) {
             .refused => |e| return .{ .refused = e },
             .code => |c| c,
