@@ -15,7 +15,9 @@ const client_auth = @import("../client_auth.zig");
 const introspection = @import("../introspection.zig");
 const errors = @import("../errors.zig");
 const url = @import("../url.zig");
+const clearance = @import("clearance");
 const fetch = @import("fetch.zig");
+const RemoteKeySet = @import("RemoteKeySet.zig");
 
 const Introspection = introspection.Introspection;
 const Introspector = @This();
@@ -27,9 +29,24 @@ pub const Options = struct {
     max_entries: u32 = 1024,
     max_bytes: fetch.Bytes = .literal("64KiB"),
     fetch: fetch.Options = .{},
+    /// Ask for signed answers (RFC 9701) and take no others: for a resource
+    /// server that registered `introspection_signed_response_alg`.
+    signed: ?Signed = null,
 };
 
-pub const Error = fetch.Error || client_auth.Error || introspection.ReadError || std.Io.Cancelable;
+/// What signed answers are verified with. Borrowed.
+pub const Signed = struct {
+    /// The authorization server's own keys.
+    keys: *RemoteKeySet,
+    /// What it signs its answers with.
+    algorithms: []const clearance.Algorithm,
+    /// This resource server, as the authorization server knows it.
+    audience: []const u8,
+    /// Clock skew forgiven; at most five minutes.
+    leeway: std.Io.Duration = .zero,
+};
+
+pub const Error = fetch.Error || client_auth.Error || introspection.SignedReadError || RemoteKeySet.LeaseError || std.Io.Cancelable;
 
 /// The authorization server's answer.
 pub const Result = union(enum) {
@@ -107,7 +124,8 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
 
     var request = try introspection.request(i.gpa, io, i.client, token, .{ .issuer = i.issuer, .now = now });
     defer request.deinit();
-    var answer = try fetch.postForm(i.gpa, io, http, i.endpoint, &request, null, i.options.max_bytes, i.options.fetch);
+    const accept = if (i.options.signed != null) introspection.signed_media_type else "application/json";
+    var answer = try fetch.postFormFor(i.gpa, io, http, i.endpoint, &request, accept, null, i.options.max_bytes, i.options.fetch);
     defer answer.deinit();
 
     const entry_arena = try i.gpa.create(std.heap.ArenaAllocator);
@@ -115,7 +133,10 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
     var entry: Entry = .{ .arena = entry_arena, .value = undefined, .until = undefined };
     var kept = false;
     defer if (!kept) drop(i.gpa, &entry);
-    const read = try introspection.readResponse(entry_arena.allocator(), answer.status, answer.body.expose(), .{ .max_bytes = i.options.max_bytes });
+    const read = if (i.options.signed) |*signed|
+        try i.readSigned(io, http, entry_arena.allocator(), &answer, signed, now)
+    else
+        try introspection.readResponse(entry_arena.allocator(), answer.status, answer.body.expose(), .{ .max_bytes = i.options.max_bytes });
     const value = switch (read) {
         .refused => |e| return .{ .refused = e },
         .introspected => |v| v,
@@ -137,6 +158,21 @@ pub fn introspect(i: *Introspector, io: std.Io, http: *uplink.Client, arena: std
     slot.value_ptr.* = entry;
     kept = true;
     return .{ .introspected = out };
+}
+
+/// A signed answer read with the keys held, and once more with the set
+/// fetched again when none of them fits.
+fn readSigned(i: *const Introspector, io: std.Io, http: *uplink.Client, arena: std.mem.Allocator, answer: *const fetch.SecretAnswer, signed: *const Signed, now: std.Io.Timestamp) Error!introspection.Response {
+    const expected: introspection.Signed = .{ .algorithms = signed.algorithms, .issuer = i.issuer, .audience = signed.audience, .leeway = signed.leeway };
+    for ([_]RemoteKeySet.Want{ .current, .missing_key }) |want| {
+        var lease = try signed.keys.lease(io, http, want);
+        defer lease.release();
+        return introspection.readSignedResponse(arena, answer.status, answer.content_type.slice(), answer.body.expose(), lease.keys, expected, now, .{ .max_bytes = i.options.max_bytes }) catch |err| switch (err) {
+            error.NoKey => continue,
+            else => |e| return e,
+        };
+    }
+    return error.NoKey;
 }
 
 /// Makes room for one: every expired answer dropped, else the one closest

@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.token.Grant` (and its tag) has the new member `other`. Migration: a `switch` over it takes another prong.
 - `oauth.AuthorizationFlow` has the new field `response_mode`, which `begin` and `push` fill. Migration: none, unless a program builds the struct itself.
 - `oauth.AuthorizationFlow.FinishError` has the new error `SignedAnswerAsked`, for a request whose `response_mode` asked for a signed answer. Migration: an exhaustive `switch` takes another prong.
+- `oauth.Introspector.Error`, what `oauth.Introspector.introspect` fails with, has the errors of a signed answer and of the key set it is verified with. Migration: an exhaustive `switch` takes an `else`.
 
 ### Added
 
@@ -28,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.token.Grant.other`: a grant of any type, with its own parameters, for `oauth.requestToken`: sent with the client's credentials and DPoP proof, and its answer read, as every grant's is.
 - An authorization answer by `form_post`: `oauth.authorize.Request.response_mode` and `oauth.AuthorizationFlow.Begin.response_mode` ask for it, and `finish` and `authorize.readCallback` read the body of the browser's POST. `oauth.metadata.AuthorizationServer.response_modes_supported`.
 - Signed authorization answers (JARM): `oauth.jarm.read` verifies the one JWT the answer is, and `oauth.AuthorizationFlow.finishSigned` spends its code. `response_mode` asks for one (`jwt`, `query.jwt`, `form_post.jwt`), and an answer that then comes unsigned is refused. `oauth.metadata.AuthorizationServer.authorization_signing_alg_values_supported` and `oauth.registration.ClientMetadata.authorization_signed_response_alg`. An encrypted answer is not read.
+- Signed introspection answers (RFC 9701): `oauth.Introspector.Options.signed` asks for them by their media type, verifies them with a `RemoteKeySet` and takes no others; `oauth.introspection.readSignedResponse` reads one. `oauth.fetch.postFormFor` posts a form for an answer in another media type, and `oauth.fetch.SecretAnswer` has its `content_type`. `oauth.metadata.AuthorizationServer.introspection_signing_alg_values_supported` and `oauth.registration.ClientMetadata.introspection_signed_response_alg`.
 
 ### Changed
 

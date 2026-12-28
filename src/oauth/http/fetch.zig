@@ -58,6 +58,8 @@ pub const Answer = struct {
 pub const SecretAnswer = struct {
     status: u16,
     body: aegis.SecretBytes,
+    /// As `Answer.content_type`.
+    content_type: errors.Text(128) = .{},
     /// The answer's `DPoP-Nonce` (RFC 9449 §8), when it has one that fits.
     dpop_nonce: ?errors.Text(256) = null,
     /// What the secret bytes were allocated with, which frees them.
@@ -130,7 +132,7 @@ fn getWith(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []c
     };
     errdefer gpa.free(body);
     var answer: Answer = .{ .status = @backingInt(response.status), .body = body, .fresh_for = uplink.wire.cache.freshFor(&response.headers) };
-    if (response.headers.get("content-type")) |t| answer.content_type = .init(std.mem.trim(u8, t[0 .. std.mem.findScalar(u8, t, ';') orelse t.len], " \t"));
+    answer.content_type = mediaType(&response);
     if (response.headers.get("dpop-nonce")) |n| if (n.len <= 256) {
         answer.dpop_nonce = .init(n);
     };
@@ -154,13 +156,25 @@ fn getWith(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []c
     return answer;
 }
 
+/// The answer's media type, without its parameters.
+fn mediaType(response: *const uplink.Response) errors.Text(128) {
+    const value = response.headers.get("content-type") orelse return .{};
+    return .init(std.mem.trim(u8, value[0 .. std.mem.findScalar(u8, value, ';') orelse value.len], " \t"));
+}
+
 /// POSTs `request` (a form request with the client's credentials) to
 /// `target`, with `dpop` as its `DPoP` field when given (RFC 9449 §5), the
-/// answer read into wiped memory.
+/// answer, JSON, read into wiped memory.
 pub fn postForm(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, request: *const client_auth.FormRequest, dpop: ?[]const u8, limit: Bytes, options: Options) Error!SecretAnswer {
+    return postFormFor(gpa, io, http, target, request, "application/json", dpop, limit, options);
+}
+
+/// `postForm` for an answer in the media types `accept` names
+/// (`Accept`, RFC 9110 §12.5.1).
+pub fn postFormFor(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, request: *const client_auth.FormRequest, accept: []const u8, dpop: ?[]const u8, limit: Bytes, options: Options) Error!SecretAnswer {
     var headers: [4]uplink.Header = .{
         .{ .name = "Content-Type", .value = client_auth.FormRequest.content_type },
-        .{ .name = "Accept", .value = "application/json" },
+        .{ .name = "Accept", .value = accept },
         undefined,
         undefined,
     };
@@ -214,7 +228,7 @@ fn post(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []cons
     if (response.headers.get("dpop-nonce")) |n| if (n.len <= 256) {
         nonce = .init(n);
     };
-    return .{ .status = @backingInt(response.status), .body = out, .dpop_nonce = nonce, .gpa = gpa };
+    return .{ .status = @backingInt(response.status), .body = out, .content_type = mediaType(&response), .dpop_nonce = nonce, .gpa = gpa };
 }
 
 /// The body into wiped memory: grown by doubling, each old buffer wiped as

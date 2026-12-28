@@ -61,6 +61,9 @@ pub const ClientMetadata = struct {
     /// JARM §3: what the client has its authorization answers signed with
     /// (`jarm.read`).
     authorization_signed_response_alg: ?[]const u8 = null,
+    /// RFC 9701 §6: what a resource server has its introspection answers
+    /// signed with (`introspection.readSignedResponse`).
+    introspection_signed_response_alg: ?[]const u8 = null,
     /// OpenID Connect Registration §2: encrypted ID tokens and UserInfo
     /// answers (`id_token.verifyNested`, `userinfo.readEncryptedResponse`).
     id_token_encrypted_response_alg: ?[]const u8 = null,

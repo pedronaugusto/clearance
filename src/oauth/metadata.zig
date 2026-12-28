@@ -37,6 +37,8 @@ pub const AuthorizationServer = struct {
     token_endpoint_auth_methods_supported: ?[]const []const u8 = null,
     token_endpoint_auth_signing_alg_values_supported: ?[]const []const u8 = null,
     introspection_endpoint_auth_methods_supported: ?[]const []const u8 = null,
+    /// RFC 9701 §7: what the server signs its introspection answers with.
+    introspection_signing_alg_values_supported: ?[]const []const u8 = null,
     code_challenge_methods_supported: ?[]const []const u8 = null,
     /// RFC 9207: the authorization response carries `iss`.
     authorization_response_iss_parameter_supported: bool = false,

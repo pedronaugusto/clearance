@@ -23,6 +23,9 @@ const Authority = struct {
     url_buffer: [64]u8 = undefined,
     url: []const u8 = "",
     body: []const u8,
+    content_type: []const u8 = "application/json",
+    /// Whether the last request accepted `content_type`, and nothing else.
+    accepted: std.atomic.Value(bool) = .init(false),
     asked: std.atomic.Value(u32) = .init(0),
 
     fn start(a: *Authority, io: Io, body: []const u8) !void {
@@ -42,10 +45,10 @@ const Authority = struct {
     }
 
     fn call(h: *uplink.server.Handler, io: Io, request: *uplink.server.Request, response: *uplink.server.Response) anyerror!void {
-        _ = request;
         const a: *Authority = @alignCast(@fieldParentPtr("handler", h));
         _ = a.asked.fetchAdd(1, .monotonic);
-        try response.header("Content-Type", "application/json");
+        a.accepted.store(std.mem.eql(u8, request.headers.get("accept") orelse "", a.content_type), .monotonic);
+        try response.header("Content-Type", a.content_type);
         return response.send(io, a.body);
     }
 };
@@ -272,4 +275,58 @@ test "a DPoP resource says whether it stops replay" {
     const fields = @typeInfo(bearer.Dpop).@"struct";
     const replay = std.meta.fieldIndex(bearer.Dpop, "replay").?;
     try testing.expect(comptime (fields.field_attrs[replay].default_value_ptr == null));
+}
+
+test "a resource server that asks for signed introspection answers takes no others" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var private = try clearance.jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .es256 }, .kid = "1" });
+    defer private.deinit();
+    const set = try publish(gpa, &private);
+    defer gpa.free(set);
+    var publisher: Authority = undefined;
+    try publisher.start(io, set);
+    defer publisher.stop(io);
+    var keys = try oauth.RemoteKeySet.init(gpa, publisher.url, .{});
+    defer keys.deinit();
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var answer: std.Io.Writer.Allocating = .init(gpa);
+    defer answer.deinit();
+    const Answer = struct { active: bool, sub: []const u8, aud: []const u8 };
+    try clearance.jwt.sign(gpa, io, &answer.writer, .{ .typ = oauth.introspection.signed_type, .kid = "1" }, .{
+        .iss = @as([]const u8, "https://as.example"),
+        .aud = @as([]const u8, resource),
+        .iat = @as(i64, @intCast(@divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s))), // safe: the clock's seconds fit
+        .token_introspection = @as(Answer, .{ .active = true, .sub = "u1", .aud = resource }),
+    }, .{ .private = .{ .alg = .es256, .key = private.key } });
+
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The same JWT, for this resource server and for another.
+    for ([_][]const u8{ resource, "https://other.example" }) |audience| {
+        var authority: Authority = undefined;
+        try authority.start(io, answer.written());
+        defer authority.stop(io);
+        authority.content_type = "application/token-introspection+jwt";
+        var introspector = try oauth.Introspector.init(gpa, authority.url, "https://as.example", .{ .id = "rs" }, .{ .signed = .{ .keys = &keys, .algorithms = &.{.es256}, .audience = audience, .leeway = .fromSeconds(5) } });
+        defer introspector.deinit();
+        if (std.mem.eql(u8, audience, resource)) {
+            const read = try introspector.introspect(io, &http, arena, "t");
+            try testing.expectEqualStrings("u1", read.introspected.sub.?);
+            // Kept as an unsigned one is.
+            _ = try introspector.introspect(io, &http, arena, "t");
+            try expect.equal(@as(u32, 1), authority.asked.load(.monotonic));
+        } else {
+            try expect.failure(error.InvalidSignature, introspector.introspect(io, &http, arena, "t"));
+        }
+        try testing.expect(authority.accepted.load(.monotonic));
+    }
+    var plain: Authority = undefined;
+    try plain.start(io, "{\"active\":true}");
+    defer plain.stop(io);
+    var introspector = try oauth.Introspector.init(gpa, plain.url, "https://as.example", .{ .id = "rs" }, .{ .signed = .{ .keys = &keys, .algorithms = &.{.es256}, .audience = resource } });
+    defer introspector.deinit();
+    try expect.failure(error.WrongForm, introspector.introspect(io, &http, arena, "t"));
 }
