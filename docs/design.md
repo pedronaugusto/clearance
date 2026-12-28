@@ -31,30 +31,33 @@ module stays additive the day a user with an HTTP stack of its own needs one.
 |---|---|---|
 | codecs | `base64url.zig`, `time.zig` | Strict base64url without padding (non-canonical trailing bits refused); NumericDate, and the clock lifetimes are kept on |
 | algorithms | `Algorithm.zig` | The JWS algorithms, ML-DSA (`AKP` keys, RFC 9964) among them; `none` unrepresentable |
-| keys | `Key.zig`, `jwk.zig` | JWK and JWKS read, validated and selected, for signatures or for encryption; private keys; thumbprints (RFC 7638, 9278) |
+| keys | `Key.zig`, `jwk.zig`, `encoded.zig` | JWK and JWKS read, validated, selected and written, for signatures or for encryption; private keys, read or made; thumbprints (RFC 7638, 9278); keys from PEM, DER and certificates |
 | unprotected headers | `unprotected.zig` | An unprotected header's names, at most 64, held apart from every other header's |
 | JWS | `jws.zig` | Compact and JSON serializations, RFC 7797, verify and sign (or an external signer), `inspect` |
 | JWE | `jwe.zig` | Compact and JSON serializations, decrypt and encrypt, the safe subset |
 | JWT | `jwt.zig` | Registered claims by type, custom claims through strand, `Validation`, `Replay`, `inspect` |
 | JWT profiles | `id_token.zig`, `access_token.zig`, `dpop.zig`, `logout.zig` | OIDC Core §3.1.3.7, RFC 9068, RFC 9449 proofs, Back-Channel Logout tokens |
 | public | `clearance.zig` | The module's names |
-| OAuth messages | `oauth/*.zig` | URLs, errors, PKCE, metadata, authorization requests and callbacks, client authentication, token requests and responses, token exchange and ID-JAG, device, revocation, DPoP sessions, PAR, request objects, UserInfo, logout, registration, introspection, challenges, the token store |
-| OAuth on HTTP | `oauth/http/*.zig`, `oauth/http.zig` | Fetching, discovery, the flows, `Refresher`, `RemoteKeySet`, `Introspector`, the resource server's `bearer.Verifier` |
+| OAuth messages | `oauth/*.zig` | URLs, errors, PKCE, metadata, authorization requests and callbacks, client authentication, token requests and responses, token exchange and ID-JAG, device, CIBA, revocation, DPoP sessions, PAR, request objects, signed authorization responses, UserInfo, logout, registration, introspection, challenges, the token store |
+| OAuth on HTTP | `oauth/http/*.zig`, `oauth/http.zig` | Fetching, discovery, the flows, `Refresher`, `ResourceClient`, `RemoteKeySet`, `Introspector`, the resource server's `bearer.Verifier` |
 | OAuth public | `oauth.zig` | `clearance.oauth`'s names |
 
 ## Scope
 
 In: authorization code with PKCE, refresh, client credentials; discovery (RFC 8414 and OpenID
 Connect Discovery) and protected-resource metadata (RFC 9728); dynamic registration (RFC
-7591) and client ID metadata documents; resource indicators (RFC 8707); the `iss` callback
+7591), its reading, change and deletion (RFC 7592), and client ID metadata documents; resource indicators (RFC 8707); the `iss` callback
 check (RFC 9207); bearer checking on a resource server, by JWT through a key set or by
-introspection (RFC 7662); ID-token validation; scope step-up from a 403 `insufficient_scope`;
-a token store; device authorization (RFC 8628); revocation (RFC 7009); DPoP (RFC 9449); PAR
+introspection (RFC 7662, signed answers by RFC 9701), from one issuer or several; ID-token
+validation; step-up from a 403 `insufficient_scope` and from a 401
+`insufficient_user_authentication` (RFC 9470); a token store, and requests sent with its tokens;
+any other grant by its type; signed authorization responses (JARM) and callbacks by form post;
+CIBA, polled and pinged; device authorization (RFC 8628); revocation (RFC 7009); DPoP (RFC 9449); PAR
 (RFC 9126); UserInfo; JAR (RFC 9101) and mTLS (RFC 8705); OpenID Connect RP-Initiated,
 Back-Channel and Front-Channel Logout; token exchange (RFC 8693), the JWT-bearer grant (RFC
 7523 §2.1) and MCP's enterprise-managed authorization (an ID-JAG); client authentication by
 `client_secret_basic`, `client_secret_post`, `none`, `private_key_jwt`, `client_secret_jwt`
-and the two TLS methods; JWS (compact, JSON, RFC 7797), JWE's safe subset, JWK, JWKS, JWT,
+and the two TLS methods; keys read from PEM, DER and certificates, made, and published; JWS (compact, JSON, RFC 7797), JWE's safe subset, JWK, JWKS, JWT,
 and ES512 on P-521.
 
 Out, each named so a user sees a decision, not an omission:
@@ -64,7 +67,8 @@ Out, each named so a user sees a decision, not an omission:
 | Implicit and password grants | Removed by OAuth 2.1. |
 | An authorization server | A different kind of thing. |
 | Ed448 | No curve in std or cloak; rare. |
-| ES256K, JARM, CIBA, rich authorization requests (RFC 9396) | Banking and blockchain niches. |
+| ES256K, rich authorization requests (RFC 9396) | Banking and blockchain niches; `authorization_details` goes through `extra` as the JSON it is. |
+| CIBA's push mode | The server sends the tokens themselves to an endpoint of the client's, which then takes tokens from whoever holds one bearer value; FAPI's CIBA profile forbids it. |
 | COSE and CWT | Another format family with its own libraries. |
 | OIDC Session Management 1.0 | A script in a browser posting to an iframe, which no Zig program runs. |
 | JWE `zip`, RSA1_5, PBES2 without a bound, every 192-bit AES variant | Refused by construction (JWE, below). |
@@ -130,7 +134,10 @@ is one request (`refresh`, `clientCredentials`, `revoke`) takes its parties itse
 bounded (metadata and key sets 1 MiB, token and other responses 64 KiB). No redirect is
 followed, for any request: a discovery document's issuer must match where it was fetched (RFC
 8414 §3), and what was asked is what was answered. HTTPS is required for every endpoint but
-loopback (OAuth 2.1 §1.5, RFC 8252 §8.3).
+loopback (OAuth 2.1 §1.5, RFC 8252 §8.3), or an origin the caller named in `plain_http`: a server
+inside a network that ends TLS elsewhere. It is a list of whole origins (`http://sso.internal:8080`),
+never a switch, so an endpoint a document names on another host is still refused, and it goes with
+each call's `fetch` options as the timeout does.
 
 **Discovery.** RFC 8414's path inserts `/.well-known/oauth-authorization-server` between host
 and path; OIDC's appends `/.well-known/openid-configuration`; for MCP both, in its order. The
@@ -208,6 +215,77 @@ unexpired, no `authorization_details`. The redemption sends the assertion alone 
 resource would undo the provider's narrowing) and holds the answer to Bearer, the resource and
 the assertion's scope. A refresh token offered by either is not kept. No retries: a refusal is
 the server's answer.
+
+**Keys from PEM, DER and certificates.** `encoded.publicKey` and `encoded.privateKey` give the
+types a JWK gives (`jwk.PublicKey`, `jwk.PrivateKey`), so nothing downstream knows where a key came
+from. cloak reads the bytes; what the key may do is judged by the code that judges a JWK's: RSA of 2048
+bits or more, the curves and levels of the purpose, an `alg` its kind can use. The bytes say
+less than a JWK, so the caller says the rest (`jwk.About`: purpose, `kid`, algorithm), and nothing
+is taken from a token. What they do say binds: a certificate's key usage, an RSA key marked for PSS
+alone, an ML-DSA key's level. An HMAC secret has no such encoding, and none of these functions makes
+one: the bytes of a public key never become a secret. A certificate's key is a key and nothing
+more. Its chain, dates and revocation are checked by whoever trusts it, with cloak's `verify`,
+before the key is taken.
+
+**Keys made and published.** `jwk.PrivateKey.generate` draws a key for the algorithm it will sign
+or decrypt with, and binds it to that one; its `kid` is its thumbprint (RFC 7638) unless the caller
+names one, so two processes that publish the same key agree on it. `jwk.writeKey` and
+`jwk.writeSet` write public keys with `kid`, `alg` and `use`; they take a `Key`, which holds no
+private number. The private half leaves through cloak's PKCS#8 (`PrivateKey.key`), under a passphrase
+or in a secret's type, and comes back through `encoded.privateKey`.
+
+**Several issuers.** `jwt.issuerIn` reads a token's `iss` before any signature and returns the
+caller's own entry of that name: keys, algorithms, audiences. The token has said which entry to try
+and nothing else; the verification that follows uses that entry alone and checks `iss` again, so
+one issuer's key never signs for another even when both publish the same `kid`. It is a choice in
+front of the one verification and not a second one. On a resource server `bearer.Verifier.issuers`
+holds the further issuers, each with its key set.
+
+**The caller's claims.** A token is checked whole, then decoded into the caller's type: signature,
+registered claims, the profile's own rules, and last the type the caller asked for. A claim of the
+caller's that is missing or of another type is `InvalidClaims`, its name in `Diagnostics.claim`, and
+never a reason to read a token that would have been refused. `bearer.Verifier.verifyClaims` gives
+them beside the principal, from a JWT or an introspection answer alike.
+
+**Requests with a token.** `ResourceClient` stands on a `Refresher` and sends an `uplink.Request`
+to one origin with the set's token, as Bearer or with a DPoP proof. The origin is fixed when it is
+made: a request to another is refused before a token is looked up, and no redirect is followed with
+one (uplink drops `Authorization` across origins, but not a DPoP proof, and a 3xx to the same origin may
+be a new `htu`), so a 3xx is the caller's. A 401 `invalid_token` renews once, naming the token
+that was refused: whoever comes second with the same one finds the set already renewed and does
+not spend the refresh token again. The request is then sent once more if its body can be, and the
+second answer is the caller's whatever it is. It takes uplink's client and `io` per call, as the flows do.
+
+**Any other grant.** `token.Grant.other` is a grant type and its parameters, sent through the same
+request, client authentication, DPoP proof and answer as the grants clearance knows.
+
+**Signed answers.** JARM: the authorization answer is one JWT (`response`), checked by
+`jarm.read` for `iss`, `aud` (the client alone), `exp` and a signature by the server's keys under the
+caller's algorithms, and only then read as the plain answer is, `state` and all. An answer that
+comes plain where a signed one was asked for is refused. Introspection (RFC 9701): asked for by its
+media type and taken in no other; `typ` `token-introspection+jwt`, `iss` the server, `aud` this
+resource server, the answer in `token_introspection`. Its top level never reads as an access
+token, whose `typ` differs.
+
+**Step-up.** A challenge has RFC 9470's `acr_values` and `max_age`. A resource server asks
+`Principal` for them (`bearer.Verifier.authenticated`, beside `grants`), and a client puts the
+challenge's values into a new authorization request (`authorize.Request.acr_values`, `max_age`).
+What the token does not say about its authentication does not meet a requirement.
+
+**Callback by form post.** `response_mode` is the request's, and a callback's body is read by the
+reader of its query. A browser sends that POST from the server's site, so a `SameSite=Lax` cookie does
+not come with it; the documentation says so where the mode is chosen.
+
+**Registrations managed.** RFC 7592: `registration` writes and reads the three requests, `flow`
+sends them to the registration's own `registration_client_uri` with its access token. An update sends the
+whole registration, since what it leaves out the server may drop; an answer may give a new secret or a
+new access token, and the caller's old value is then void.
+
+**CIBA.** `ciba.request` names the user by exactly one hint, a union, so two cannot be sent.
+`BackchannelFlow` is `DeviceFlow`'s shape (`begin`, `poll`, `wait`) on one waiting rule: the interval,
+5 s more on every `slow_down`, never past the expiry. In ping mode the client's own
+server reads the notification with `ciba.readPing`, the bearer value compared in constant time, and
+then polls once.
 
 **Device authorization.** `DeviceFlow.begin`, `poll` (one token request) and `wait` (the loop
 over `poll`, sleeping the interval, 5 s more on `slow_down`, until tokens, a refusal or
