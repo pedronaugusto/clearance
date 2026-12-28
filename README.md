@@ -190,7 +190,7 @@ user's token at an enterprise's identity provider for an ID-JAG, and
 - **What was asked is what answered.** Authorization server metadata must
   name the issuer it was fetched for, byte for byte; protected resource
   metadata the resource asked for; every endpoint is HTTPS (HTTP to loopback
-  alone). A callback is read only under the request's `state`, and its `iss`
+  alone, and to origins the caller names in `plain_http`). A callback is read only under the request's `state`, and its `iss`
   (RFC 9207) is compared as a string, required when the server advertises it.
 - **Remote key sets that a rotation or a flood cannot break.** A set is kept
   for its answer's `max-age` (clamped to 5 minutes..24 hours), fetched again

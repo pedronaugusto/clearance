@@ -150,6 +150,9 @@ pub const ProtectedResource = struct {
 
 pub const Options = struct {
     max_bytes: aegis.units.Bytes(usize) = .literal("1MiB"),
+    /// Origins a document may name over plain HTTP (`url.Rules.plain_http`),
+    /// beside HTTPS and HTTP to loopback.
+    plain_http: []const []const u8 = &.{},
 };
 
 pub const ReadError = error{
@@ -162,7 +165,7 @@ pub const ReadError = error{
     /// The document's `resource` is not the one asked for (RFC 9728 §3.3).
     ResourceMismatch,
     /// An endpoint, a `jwks_uri` or an issuer the document names is not an
-    /// HTTPS URL (or HTTP to loopback).
+    /// HTTPS URL (or HTTP to loopback or an origin of `Options.plain_http`).
     InvalidEndpoint,
 } || std.mem.Allocator.Error;
 
@@ -177,12 +180,13 @@ pub fn readAuthorizationServer(gpa: std.mem.Allocator, body: []const u8, issuer:
     errdefer parsed.deinit();
     const m = &parsed.value;
     if (!std.mem.eql(u8, m.issuer, issuer)) return error.IssuerMismatch;
-    _ = url.issuer(m.issuer) catch return error.InvalidEndpoint;
+    const rules: url.Rules = .{ .plain_http = options.plain_http };
+    _ = rules.issuer(m.issuer) catch return error.InvalidEndpoint;
     inline for (.{ "authorization_endpoint", "token_endpoint", "jwks_uri", "registration_endpoint", "introspection_endpoint", "device_authorization_endpoint", "revocation_endpoint", "pushed_authorization_request_endpoint", "userinfo_endpoint", "end_session_endpoint" }) |name| {
-        if (@field(m, name)) |text| _ = url.endpoint(text) catch return error.InvalidEndpoint;
+        if (@field(m, name)) |text| _ = rules.endpoint(text) catch return error.InvalidEndpoint;
     }
     if (m.mtls_endpoint_aliases) |aliases| inline for (@typeInfo(AuthorizationServer.MtlsAliases).@"struct".field_names) |name| {
-        if (@field(aliases, name)) |text| _ = url.endpoint(text) catch return error.InvalidEndpoint;
+        if (@field(aliases, name)) |text| _ = rules.endpoint(text) catch return error.InvalidEndpoint;
     };
     return parsed;
 }
@@ -195,9 +199,10 @@ pub fn readProtectedResource(gpa: std.mem.Allocator, body: []const u8, asked: []
     errdefer parsed.deinit();
     const m = &parsed.value;
     if (!url.resourceMatches(m.resource, asked, match)) return error.ResourceMismatch;
-    _ = url.endpoint(m.resource) catch return error.InvalidEndpoint;
-    for (m.authorization_servers orelse &.{}) |server| _ = url.issuer(server) catch return error.InvalidEndpoint;
-    if (m.jwks_uri) |text| _ = url.endpoint(text) catch return error.InvalidEndpoint;
+    const rules: url.Rules = .{ .plain_http = options.plain_http };
+    _ = rules.endpoint(m.resource) catch return error.InvalidEndpoint;
+    for (m.authorization_servers orelse &.{}) |server| _ = rules.issuer(server) catch return error.InvalidEndpoint;
+    if (m.jwks_uri) |text| _ = rules.endpoint(text) catch return error.InvalidEndpoint;
     return parsed;
 }
 
@@ -240,6 +245,11 @@ test "authorization server metadata with an insecure endpoint, a duplicate or a 
     try expect.failure(error.InvalidDocument, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"issuer\":\"https://b.example\"}", "https://a.example", .{}));
     try expect.failure(error.InvalidDocument, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\",\"scopes_supported\":\"a b\"}", "https://a.example", .{}));
     try expect.failure(error.TooLarge, readAuthorizationServer(testing.allocator, "{\"issuer\":\"https://a.example\"}", "https://a.example", .{ .max_bytes = .literal("8B") }));
+    // An origin named for plain HTTP, and no other the document names.
+    const inside: Options = .{ .plain_http = &.{"http://sso.internal:8080"} };
+    var named = try readAuthorizationServer(testing.allocator, "{\"issuer\":\"http://sso.internal:8080\",\"token_endpoint\":\"http://sso.internal:8080/token\"}", "http://sso.internal:8080", inside);
+    named.deinit();
+    try expect.failure(error.InvalidEndpoint, readAuthorizationServer(testing.allocator, "{\"issuer\":\"http://sso.internal:8080\",\"token_endpoint\":\"http://evil.internal:8080/token\"}", "http://sso.internal:8080", inside));
     var local = try readAuthorizationServer(testing.allocator, "{\"issuer\":\"http://localhost:9\"}", "http://localhost:9", .{});
     defer local.deinit();
     try testing.expect(!local.value.supportsPkce());

@@ -21,6 +21,9 @@ pub const Request = struct {
     /// Returned with the redirect, for the client to check.
     state: ?[]const u8 = null,
     ui_locales: ?[]const u8 = null,
+    /// Not sent: origins the endpoint may be at over plain HTTP
+    /// (`url.Rules.plain_http`).
+    plain_http: []const []const u8 = &.{},
 };
 
 pub const WriteError = url.Error || std.Io.Writer.Error || error{
@@ -33,7 +36,8 @@ pub const WriteError = url.Error || std.Io.Writer.Error || error{
 /// the request's parameters.
 pub fn writeUrl(w: *std.Io.Writer, end_session_endpoint: []const u8, request: Request) WriteError!void {
     if (request.post_logout_redirect_uri != null and request.id_token_hint == null and request.client_id == null) return error.UnknownClient;
-    const u = try url.endpoint(end_session_endpoint);
+    const rules: url.Rules = .{ .plain_http = request.plain_http };
+    const u = try rules.endpoint(end_session_endpoint);
     try w.writeAll(end_session_endpoint);
     var separator: u8 = if (std.mem.findScalar(u8, u.target, '?')) |at| (if (at + 1 == u.target.len or u.target[u.target.len - 1] == '&') 0 else '&') else '?';
     inline for (.{ "id_token_hint", "logout_hint", "client_id", "post_logout_redirect_uri", "state", "ui_locales" }) |name| {

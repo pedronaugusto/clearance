@@ -19,8 +19,8 @@ pub const Options = struct {
 /// What fetching an authorization server's or a resource's metadata can fail
 /// with.
 pub const Error = fetch.Error || metadata.ReadError || error{
-    /// The issuer or resource is not an HTTPS URL (or HTTP to loopback), or
-    /// an issuer has a query.
+    /// The issuer or resource is not an HTTPS URL (or HTTP to loopback, or to
+    /// an origin of `fetch.Options.plain_http`), or an issuer has a query.
     InvalidUrl,
     /// Every location answered with a 4xx: there is no document.
     NotFound,
@@ -35,16 +35,17 @@ pub const Parsed = metadata.Parsed;
 /// whose `issuer` is not `issuer` byte for byte fails at once, never tries
 /// on (RFC 8414 §3.3: mix-up).
 pub fn authorizationServer(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, issuer: []const u8, options: Options) Error!Parsed(metadata.AuthorizationServer) {
-    const issuer_url = url.issuer(issuer) catch return error.InvalidUrl;
+    const rules = options.fetch.rules();
+    const issuer_url = rules.issuer(issuer) catch return error.InvalidUrl;
     for (url.Discovery.order(issuer_url)) |where| {
         var buffer: [2048]u8 = undefined;
         var w: std.Io.Writer = .fixed(&buffer);
-        url.writeDiscovery(&w, issuer, where) catch return error.InvalidUrl;
+        rules.writeDiscovery(&w, issuer, where) catch return error.InvalidUrl;
         var answer = try fetch.get(gpa, io, http, w.buffered(), options.max_bytes, options.fetch);
         defer answer.deinit(gpa);
         if (answer.status >= 400 and answer.status < 500) continue;
         if (answer.status < 200 or answer.status > 299) return error.UnexpectedStatus;
-        return metadata.readAuthorizationServer(gpa, answer.body, issuer, .{ .max_bytes = options.max_bytes });
+        return metadata.readAuthorizationServer(gpa, answer.body, issuer, .{ .max_bytes = options.max_bytes, .plain_http = options.fetch.plain_http });
     }
     return error.NotFound;
 }
@@ -63,7 +64,7 @@ pub fn protectedResource(
     match: url.ResourceMatch,
     options: Options,
 ) Error!Parsed(metadata.ProtectedResource) {
-    const read_options: metadata.Options = .{ .max_bytes = options.max_bytes };
+    const read_options: metadata.Options = .{ .max_bytes = options.max_bytes, .plain_http = options.fetch.plain_http };
     if (resource_metadata) |location| {
         var answer = try fetch.get(gpa, io, http, location, options.max_bytes, options.fetch);
         defer answer.deinit(gpa);
@@ -75,7 +76,7 @@ pub fn protectedResource(
     var tried_len: [2]usize = .{ 0, 0 };
     for ([_]url.ResourceDiscovery{ .inserted, .root }, 0..) |where, i| {
         var w: std.Io.Writer = .fixed(&tried[i]);
-        url.writeResourceDiscovery(&w, resource, where) catch return error.InvalidUrl;
+        options.fetch.rules().writeResourceDiscovery(&w, resource, where) catch return error.InvalidUrl;
         tried_len[i] = w.end;
         // A resource at the root has one location, not two.
         if (i == 1 and std.mem.eql(u8, tried[0][0..tried_len[0]], w.buffered())) break;

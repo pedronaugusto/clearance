@@ -239,6 +239,7 @@ test "a token goes to its resource's origin alone, and no redirect is followed w
     try s.expectAsked(1, 0);
 
     try expect.failure(error.NotHttps, oauth.ResourceClient.init(&refresher, "http://rs.example/", &s.metadata, app, .{}));
+    _ = try oauth.ResourceClient.init(&refresher, "http://rs.example/", &s.metadata, app, .{ .token = .{ .fetch = .{ .plain_http = &.{"http://rs.example"} } } });
 }
 
 test "a body that can be read once is not sent again, and the next request has the new token" {

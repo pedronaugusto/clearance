@@ -123,11 +123,12 @@ const State = struct {
     outcomes: u64 = 0,
 };
 
-/// A key set for `uri`, an HTTPS URL (or HTTP to loopback), fetched when
+/// A key set for `uri`, an HTTPS URL (or HTTP to loopback, or to
+/// an origin of `Options.fetch.plain_http`), fetched when
 /// first asked for. `gpa` must be safe to share between the tasks that
 /// lease from it.
 pub fn init(gpa: std.mem.Allocator, uri: []const u8, options: Options) error{ OutOfMemory, InvalidEndpoint }!RemoteKeySet {
-    _ = @import("../url.zig").endpoint(uri) catch return error.InvalidEndpoint;
+    _ = options.fetch.rules().endpoint(uri) catch return error.InvalidEndpoint;
     var o = options;
     o.keys.secrets = false;
     return .{ .gpa = gpa, .uri = try gpa.dupe(u8, uri), .options = o };

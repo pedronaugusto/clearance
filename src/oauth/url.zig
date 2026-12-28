@@ -13,7 +13,8 @@ pub const Error = error{
     /// or a fragment.
     InvalidUrl,
     /// `http` to a host other than this machine's loopback (OAuth 2.1 §1.5;
-    /// RFC 8252 §8.3 allows it for loopback alone).
+    /// RFC 8252 §8.3 allows it for loopback alone), and to no origin the
+    /// caller named (`Rules.plain_http`).
     NotHttps,
     /// An issuer with a query (RFC 8414 §2).
     InvalidIssuer,
@@ -27,25 +28,90 @@ pub fn isLoopback(host: []const u8) bool {
     return v4.bytes[0] == 127;
 }
 
+/// Which URLs a request may go to: HTTPS, HTTP to loopback, and what the
+/// caller adds. The functions below without rules hold to the first two.
+pub const Rules = struct {
+    /// Origins spoken to over plain HTTP, each whole
+    /// (`http://sso.internal:8080`): a server on a network the caller
+    /// trusts, its TLS ended elsewhere. What goes there, tokens and secrets
+    /// too, is read and changed by anyone on the way. A URL on any other
+    /// origin is refused as before, whatever document names it. An entry
+    /// that is no HTTP origin, or has a path, names none.
+    plain_http: []const []const u8 = &.{},
+
+    /// `text` as an endpoint OAuth may send to.
+    pub fn endpoint(r: Rules, text: []const u8) Error!Url {
+        if (std.mem.findScalar(u8, text, '#') != null) return error.InvalidUrl;
+        const u = wire.url.parse(text) catch return error.InvalidUrl;
+        if (!u.secure and !isLoopback(u.host) and !r.names(u)) return error.NotHttps;
+        return u;
+    }
+
+    /// `text` as an issuer identifier: an endpoint with no query (RFC 8414
+    /// §2).
+    pub fn issuer(r: Rules, text: []const u8) Error!Url {
+        const u = try r.endpoint(text);
+        if (std.mem.findScalar(u8, u.target, '?') != null) return error.InvalidIssuer;
+        return u;
+    }
+
+    /// The scheme and authority of an endpoint URL, as written: what a DPoP
+    /// nonce is kept for (RFC 9449 §8: a server's nonces are its own).
+    pub fn originOf(r: Rules, text: []const u8) Error![]const u8 {
+        return origin(text, try r.endpoint(text));
+    }
+
+    /// Writes the metadata URL of `issuer_text` at the location `where`.
+    pub fn writeDiscovery(r: Rules, w: *std.Io.Writer, issuer_text: []const u8, where: Discovery) (Error || std.Io.Writer.Error)!void {
+        const u = try r.issuer(issuer_text);
+        const path = issuerPath(u);
+        try w.writeAll(origin(issuer_text, u));
+        switch (where) {
+            .oauth => try w.print("/.well-known/oauth-authorization-server{s}", .{path}),
+            .openid_inserted => try w.print("/.well-known/openid-configuration{s}", .{path}),
+            .openid_appended => try w.print("{s}/.well-known/openid-configuration", .{path}),
+        }
+    }
+
+    /// Writes the metadata URL of the resource `resource_text` at `where`: its
+    /// path and query follow the inserted name as they are (RFC 9728 §3.1), a
+    /// path that is only `/` left out.
+    pub fn writeResourceDiscovery(r: Rules, w: *std.Io.Writer, resource_text: []const u8, where: ResourceDiscovery) (Error || std.Io.Writer.Error)!void {
+        const u = try r.endpoint(resource_text);
+        try w.writeAll(origin(resource_text, u));
+        try w.writeAll("/.well-known/oauth-protected-resource");
+        if (where == .inserted) {
+            const bare = std.mem.eql(u8, u.target, "/") or std.mem.startsWith(u8, u.target, "/?");
+            try w.writeAll(if (bare) u.target[1..] else u.target);
+        }
+    }
+
+    fn names(r: Rules, u: Url) bool {
+        for (r.plain_http) |text| {
+            const named = wire.url.parse(text) catch continue;
+            if (named.target.len > 1 or std.mem.findScalar(u8, text, '#') != null) continue;
+            if (wire.url.sameOrigin(named, u)) return true;
+        }
+        return false;
+    }
+};
+
+/// The caller added no origin.
+const strict: Rules = .{};
+
 /// `text` as an endpoint OAuth may send to: HTTPS, or HTTP to loopback.
 pub fn endpoint(text: []const u8) Error!Url {
-    if (std.mem.findScalar(u8, text, '#') != null) return error.InvalidUrl;
-    const u = wire.url.parse(text) catch return error.InvalidUrl;
-    if (!u.secure and !isLoopback(u.host)) return error.NotHttps;
-    return u;
+    return strict.endpoint(text);
 }
 
 /// `text` as an issuer identifier: an endpoint with no query (RFC 8414 §2).
 pub fn issuer(text: []const u8) Error!Url {
-    const u = try endpoint(text);
-    if (std.mem.findScalar(u8, u.target, '?') != null) return error.InvalidIssuer;
-    return u;
+    return strict.issuer(text);
 }
 
-/// The scheme and authority of an endpoint URL, as written: what a DPoP
-/// nonce is kept for (RFC 9449 §8: a server's nonces are its own).
+/// `Rules.originOf` for HTTPS, or HTTP to loopback.
 pub fn originOf(text: []const u8) Error![]const u8 {
-    return origin(text, try endpoint(text));
+    return strict.originOf(text);
 }
 
 /// The scheme and authority of `text`, which parsed as `u`.
@@ -83,14 +149,7 @@ pub const Discovery = enum {
 
 /// Writes the metadata URL of `issuer_text` at the location `where`.
 pub fn writeDiscovery(w: *std.Io.Writer, issuer_text: []const u8, where: Discovery) (Error || std.Io.Writer.Error)!void {
-    const u = try issuer(issuer_text);
-    const path = issuerPath(u);
-    try w.writeAll(origin(issuer_text, u));
-    switch (where) {
-        .oauth => try w.print("/.well-known/oauth-authorization-server{s}", .{path}),
-        .openid_inserted => try w.print("/.well-known/openid-configuration{s}", .{path}),
-        .openid_appended => try w.print("{s}/.well-known/openid-configuration", .{path}),
-    }
+    return strict.writeDiscovery(w, issuer_text, where);
 }
 
 /// Where a protected resource's metadata may be (RFC 9728 §3.1).
@@ -103,17 +162,10 @@ pub const ResourceDiscovery = enum {
     root,
 };
 
-/// Writes the metadata URL of the resource `resource_text` at `where`: its
-/// path and query follow the inserted name as they are (RFC 9728 §3.1), a
-/// path that is only `/` left out.
+/// Writes the metadata URL of the resource `resource_text` at `where`
+/// (`Rules.writeResourceDiscovery`).
 pub fn writeResourceDiscovery(w: *std.Io.Writer, resource_text: []const u8, where: ResourceDiscovery) (Error || std.Io.Writer.Error)!void {
-    const u = try endpoint(resource_text);
-    try w.writeAll(origin(resource_text, u));
-    try w.writeAll("/.well-known/oauth-protected-resource");
-    if (where == .inserted) {
-        const bare = std.mem.eql(u8, u.target, "/") or std.mem.startsWith(u8, u.target, "/?");
-        try w.writeAll(if (bare) u.target[1..] else u.target);
-    }
+    return strict.writeResourceDiscovery(w, resource_text, where);
 }
 
 /// How the `resource` of protected resource metadata must relate to the URL
@@ -189,6 +241,37 @@ fn expectDiscovery(expected: []const u8, issuer_text: []const u8, where: Discove
     var w: std.Io.Writer = .fixed(&buffer);
     try writeDiscovery(&w, issuer_text, where);
     try std.testing.expectEqualStrings(expected, w.buffered());
+}
+
+test "plain HTTP goes to the origins named, and to no other" {
+    const rules: Rules = .{ .plain_http = &.{ "http://sso.internal:8080", "http://KEYS.internal/", "http://paths.internal/a", "https://tls.internal", "not a url" } };
+    _ = try rules.endpoint("http://sso.internal:8080/token");
+    _ = try rules.endpoint("http://SSO.internal:8080/token?x=1");
+    _ = try rules.endpoint("http://keys.internal:80/jwks");
+    _ = try rules.issuer("http://sso.internal:8080");
+    _ = try rules.endpoint("https://as.example/token");
+    _ = try rules.endpoint("http://127.0.0.1:1/token");
+    for ([_][]const u8{
+        "http://sso.internal/token",
+        "http://sso.internal:8081/token",
+        "http://a.sso.internal:8080/token",
+        "http://sso.internal.example:8080/token",
+        "http://paths.internal/a",
+        "http://tls.internal/token",
+        "http://tls.internal:443/token",
+    }) |text| try expect.failure(error.NotHttps, rules.endpoint(text));
+    try expect.failure(error.InvalidUrl, rules.endpoint("http://u@sso.internal:8080/token"));
+    try expect.failure(error.InvalidIssuer, rules.issuer("http://sso.internal:8080/?q"));
+    try std.testing.expectEqualStrings("http://sso.internal:8080", try rules.originOf("http://sso.internal:8080/token"));
+    try expect.failure(error.NotHttps, originOf("http://sso.internal:8080/token"));
+    var buffer: [256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    try rules.writeDiscovery(&w, "http://sso.internal:8080/t", .openid_appended);
+    try std.testing.expectEqualStrings("http://sso.internal:8080/t/.well-known/openid-configuration", w.buffered());
+    w = .fixed(&buffer);
+    try expect.failure(error.NotHttps, writeDiscovery(&w, "http://sso.internal:8080", .oauth));
+    try expect.failure(error.NotHttps, rules.writeResourceDiscovery(&w, "http://rs.internal/", .root));
+    try expect.equal(@as(usize, 0), w.end);
 }
 
 test "metadata locations insert the well-known name before an issuer's path, or append OpenID's" {

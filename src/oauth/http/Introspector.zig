@@ -14,7 +14,6 @@ const uplink = @import("uplink");
 const client_auth = @import("../client_auth.zig");
 const introspection = @import("../introspection.zig");
 const errors = @import("../errors.zig");
-const url = @import("../url.zig");
 const clearance = @import("clearance");
 const fetch = @import("fetch.zig");
 const RemoteKeySet = @import("RemoteKeySet.zig");
@@ -86,7 +85,7 @@ const Entries = std.AutoHashMapUnmanaged([32]u8, Entry);
 /// `introspection_endpoint`) of the server `issuer`, as `client`. `gpa`
 /// must be safe to share between the tasks that use it.
 pub fn init(gpa: std.mem.Allocator, endpoint: []const u8, issuer: []const u8, client: client_auth.Client, options: Options) error{ OutOfMemory, InvalidEndpoint }!Introspector {
-    _ = url.endpoint(endpoint) catch return error.InvalidEndpoint;
+    _ = options.fetch.rules().endpoint(endpoint) catch return error.InvalidEndpoint;
     const e = try gpa.dupe(u8, endpoint);
     errdefer gpa.free(e);
     return .{ .gpa = gpa, .endpoint = e, .issuer = try gpa.dupe(u8, issuer), .client = client, .options = options };

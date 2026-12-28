@@ -288,6 +288,9 @@ pub const AuthorizationFlow = struct {
         /// than this. The ID token's `auth_time` is then required, and held
         /// to it.
         max_age: ?u32 = null,
+        /// Origins the authorization endpoint may be at over plain HTTP
+        /// (`url.Rules.plain_http`): where the browser is sent.
+        plain_http: []const []const u8 = &.{},
         extra: []const form.Pair = &.{},
         /// Send the parameters as a signed request object (RFC 9101), and
         /// encrypted when its options say: by value from `begin`, pushed
@@ -387,7 +390,7 @@ pub const AuthorizationFlow = struct {
                 flow.deinit();
                 return .{ .refused = e };
             },
-            .pushed => |p| try authorize.writePushedUrl(w, endpoint, client.id, p.request_uri.slice()),
+            .pushed => |p| try authorize.writePushedUrl(w, endpoint, client.id, p.request_uri.slice(), request.plain_http),
         }
         return .{ .flow = flow };
     }
@@ -437,6 +440,7 @@ pub const AuthorizationFlow = struct {
             .acr_values = request.acr_values,
             .max_age = request.max_age,
             .extra = request.extra,
+            .plain_http = request.plain_http,
         };
     }
 
@@ -647,7 +651,7 @@ pub const DeviceFlow = struct {
         defer form_request.deinit();
         var answer = try fetch.postForm(gpa, io, http, endpoint, &form_request, null, exchange.max_bytes, exchange.fetch);
         defer answer.deinit();
-        return switch (try device.readAuthorization(gpa, answer.status, answer.body.expose(), .{ .now = now, .max_bytes = exchange.max_bytes })) {
+        return switch (try device.readAuthorization(gpa, answer.status, answer.body.expose(), .{ .now = now, .max_bytes = exchange.max_bytes, .plain_http = exchange.fetch.plain_http })) {
             .authorization => |a| .{ .flow = .{ .authorization = a, .server = server, .client = client, .dpop = options.dpop, .scope = request.scope, .resources = request.resources } },
             .refused => |e| .{ .refused = e },
         };

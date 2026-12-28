@@ -14,7 +14,8 @@ const errors = @import("../errors.zig");
 pub const Bytes = aegis.units.Bytes(usize);
 
 pub const Error = error{
-    /// The endpoint is not HTTPS (or HTTP to loopback), or not a URL.
+    /// The endpoint is not HTTPS (or HTTP to loopback, or to an origin of
+    /// `Options.plain_http`), or not a URL.
     InvalidEndpoint,
     /// The answer is longer than the bound.
     TooLarge,
@@ -75,6 +76,14 @@ pub const Options = struct {
     /// Every exchange must be done by then, the body read included.
     timeout: std.Io.Timeout = .none,
     diagnostics: ?*uplink.Diagnostics = null,
+    /// Origins asked over plain HTTP (`url.Rules.plain_http`), beside HTTPS
+    /// and HTTP to loopback.
+    plain_http: []const []const u8 = &.{},
+
+    /// Where a request with these options may go.
+    pub fn rules(options: Options) url.Rules {
+        return .{ .plain_http = options.plain_http };
+    }
 };
 
 /// The `Authorization` value that presents `token` as Bearer (RFC 6750 §2.1),
@@ -112,7 +121,7 @@ pub fn getProtected(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, ta
 }
 
 fn getWith(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, headers: []const uplink.Header, limit: Bytes, options: Options) Error!Answer {
-    _ = url.endpoint(target) catch return error.InvalidEndpoint;
+    _ = options.rules().endpoint(target) catch return error.InvalidEndpoint;
     var response = try send(http, io, .{
         .url = target,
         .headers = headers,
@@ -211,7 +220,7 @@ pub fn postJson(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target
 }
 
 fn post(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, headers: []const uplink.Header, body: []const u8, limit: Bytes, options: Options) Error!SecretAnswer {
-    _ = url.endpoint(target) catch return error.InvalidEndpoint;
+    _ = options.rules().endpoint(target) catch return error.InvalidEndpoint;
     var response = try send(http, io, .{
         .method = .post,
         .url = target,

@@ -85,6 +85,9 @@ pub const ReadOptions = struct {
     /// The moment the answer arrived: `expires_in` counts from it.
     now: std.Io.Timestamp,
     max_bytes: aegis.units.Bytes(usize) = .literal("64KiB"),
+    /// Origins the person may be sent to over plain HTTP
+    /// (`url.Rules.plain_http`).
+    plain_http: []const []const u8 = &.{},
 };
 
 pub const ReadError = error{
@@ -131,8 +134,9 @@ pub fn readAuthorization(gpa: std.mem.Allocator, status: u16, body: []const u8, 
     // Shown to a person: a link elsewhere than HTTPS is no place to send
     // them, and it is written to the same screen as the code.
     const verification_uri = wire.verification_uri orelse wire.verification_url orelse return error.InvalidResponse;
+    const rules: url.Rules = .{ .plain_http = options.plain_http };
     for ([_]?[]const u8{ verification_uri, wire.verification_uri_complete }) |uri| if (uri) |link| {
-        _ = url.endpoint(link) catch return error.InvalidResponse;
+        _ = rules.endpoint(link) catch return error.InvalidResponse;
         if (!printable(link)) return error.InvalidResponse;
     };
 

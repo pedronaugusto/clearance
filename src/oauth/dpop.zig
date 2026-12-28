@@ -16,7 +16,8 @@ const proofs = clearance.dpop;
 
 /// Why a proof could not be written.
 /// `InvalidTarget`: the target is no request URI a proof can name as its `htu` (RFC 9449 section 4.2):
-/// not an absolute https URL (http to this machine's loopback alone), or one with a fragment.
+/// not an absolute https URL (http to this machine's loopback or an origin of `Session.plain_http` alone),
+/// or one with a fragment.
 pub const ProofError = error{ OutOfMemory, SigningFailed, InvalidKey, InvalidTarget };
 
 /// How many servers' nonces a session keeps; the oldest goes first.
@@ -27,6 +28,9 @@ pub const max_origins = 8;
 /// share between tasks.
 pub const Session = struct {
     key: proofs.Key,
+    /// Origins proofs are made for over plain HTTP (`url.Rules.plain_http`):
+    /// those the requests go to. Set before the session is shared.
+    plain_http: []const []const u8 = &.{},
     /// The nonces each origin gave.
     origins: Locks.Ordered(aegis.BlockingGuarded(Origins), 0) = .init(.init(.{})),
 
@@ -59,6 +63,10 @@ pub const Session = struct {
         return .{ .key = key };
     }
 
+    fn rules(s: *const Session) url.Rules {
+        return .{ .plain_http = s.plain_http };
+    }
+
     /// The thumbprint tokens bound to this session name (`cnf.jkt`), and
     /// the authorization request's `dpop_jkt` (RFC 9449 §10).
     pub fn thumbprint(s: *const Session) [32]u8 {
@@ -70,7 +78,7 @@ pub const Session = struct {
     /// it could not be sent back.
     pub fn remember(s: *Session, io: std.Io, target: []const u8, nonce: []const u8) void {
         // A target with no origin has no nonce to keep: none could be sent back to it.
-        const origin = (url.originOf(target) catch null) orelse return;
+        const origin = (s.rules().originOf(target) catch null) orelse return;
         if (nonce.len == 0 or nonce.len > 256 or origin.len > 256) return;
         for (nonce) |c| if (c < 0x21 or c > 0x7e) return;
         var order: Locks.Context = .{};
@@ -86,7 +94,7 @@ pub const Session = struct {
     /// gave one.
     pub fn proof(s: *Session, gpa: std.mem.Allocator, io: std.Io, out: *std.Io.Writer, method: []const u8, target: []const u8, access_token: ?[]const u8) ProofError!void {
         var nonce: errors.Text(256) = .{};
-        const origin = url.originOf(target) catch return error.InvalidTarget;
+        const origin = s.rules().originOf(target) catch return error.InvalidTarget;
         {
             var order: Locks.Context = .{};
             var held = s.origins.acquireOrderedUncancelable(io, &order);
@@ -156,6 +164,11 @@ test "a proof is refused for a target that is no request URI it can name as htu"
         try expect.failure(error.InvalidTarget, session.proof(gpa, testing.io, &out.writer, "POST", target, null));
     }
     try expect.equal(@as(usize, 0), out.written().len);
+    // A server spoken to over plain HTTP is named to the session too.
+    session.plain_http = &.{"http://as.example"};
+    try session.proof(gpa, testing.io, &out.writer, "POST", "http://as.example/token", null);
+    try testing.expect(out.written().len != 0);
+    try expect.failure(error.InvalidTarget, session.proof(gpa, testing.io, &out.writer, "POST", "http://rs.example/token", null));
 }
 
 test "the headers of a request free what they hold when an allocation fails" {

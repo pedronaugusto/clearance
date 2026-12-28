@@ -50,6 +50,9 @@ pub const Request = struct {
     resource: []const u8,
     /// Space-separated, each scope once; none asked when null.
     scope: ?[]const u8 = null,
+    /// Not sent: origins the issuers and the resource may be at over plain
+    /// HTTP (`url.Rules.plain_http`).
+    plain_http: []const []const u8 = &.{},
 };
 
 pub const RequestError = error{
@@ -62,9 +65,10 @@ pub const RequestError = error{
 /// The token exchange that asks for an ID-JAG, checked first: sent with
 /// `options` naming `request.resource`.
 pub fn exchangeGrant(request: Request) RequestError!token.Grant {
-    _ = url.issuer(request.idp_issuer) catch return error.InvalidRequest;
-    _ = url.issuer(request.audience) catch return error.InvalidRequest;
-    _ = url.endpoint(request.resource) catch return error.InvalidRequest;
+    const rules: url.Rules = .{ .plain_http = request.plain_http };
+    _ = rules.issuer(request.idp_issuer) catch return error.InvalidRequest;
+    _ = rules.issuer(request.audience) catch return error.InvalidRequest;
+    _ = rules.endpoint(request.resource) catch return error.InvalidRequest;
     // The identity provider vouches to another server, never to itself.
     if (std.mem.eql(u8, request.idp_issuer, request.audience)) return error.InvalidRequest;
     if (blank(request.client_id) or blank(request.subject_token)) return error.InvalidRequest;

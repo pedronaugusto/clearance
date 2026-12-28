@@ -39,6 +39,9 @@ pub const Request = struct {
     max_age: ?u32 = null,
     /// Any further parameters (`prompt`, `login_hint`...), written last.
     extra: []const form.Pair = &.{},
+    /// Not sent: origins the endpoint may be at over plain HTTP
+    /// (`url.Rules.plain_http`).
+    plain_http: []const []const u8 = &.{},
 };
 
 /// How the server sends its answer to the `redirect_uri`, where that is not
@@ -93,15 +96,16 @@ pub const WriteError = url.Error || std.Io.Writer.Error;
 /// Writes the authorization URL: `endpoint` (an endpoint URL, whose query is
 /// kept, RFC 6749 §3.1) with the request's parameters added.
 pub fn writeUrl(w: *std.Io.Writer, endpoint: []const u8, request: Request) WriteError!void {
-    var separator = try writeEndpoint(w, endpoint);
+    var separator = try writeEndpoint(w, endpoint, request.plain_http);
     var it: Params = .{ .request = request };
     while (it.next()) |pair| try param(w, &separator, pair);
 }
 
 /// Writes `endpoint` and returns the separator its first added parameter
 /// takes: its own query is kept (RFC 6749 §3.1).
-fn writeEndpoint(w: *std.Io.Writer, endpoint: []const u8) WriteError!u8 {
-    const u = try url.endpoint(endpoint);
+fn writeEndpoint(w: *std.Io.Writer, endpoint: []const u8, plain_http: []const []const u8) WriteError!u8 {
+    const rules: url.Rules = .{ .plain_http = plain_http };
+    const u = try rules.endpoint(endpoint);
     try w.writeAll(endpoint);
     return if (std.mem.findScalar(u8, u.target, '?')) |at| (if (at + 1 == u.target.len or u.target[u.target.len - 1] == '&') 0 else '&') else '?';
 }
@@ -169,7 +173,7 @@ pub const Params = struct {
 /// OpenID Connect Core §6.1 requires of a request object. The rest is the
 /// object's alone: a server reads no parameter outside it.
 pub fn writeSignedUrl(w: *std.Io.Writer, endpoint: []const u8, request: Request, object: []const u8) WriteError!void {
-    var separator = try writeEndpoint(w, endpoint);
+    var separator = try writeEndpoint(w, endpoint, request.plain_http);
     try param(w, &separator, .{ .name = "client_id", .value = request.client_id });
     try param(w, &separator, .{ .name = "response_type", .value = "code" });
     if (request.scope) |scope| {
@@ -183,9 +187,10 @@ pub fn writeSignedUrl(w: *std.Io.Writer, endpoint: []const u8, request: Request,
 }
 
 /// Writes the authorization URL of a pushed request (RFC 9126 §4): the
-/// client and the `request_uri` the push was answered with.
-pub fn writePushedUrl(w: *std.Io.Writer, endpoint: []const u8, client_id: []const u8, request_uri: []const u8) WriteError!void {
-    var separator = try writeEndpoint(w, endpoint);
+/// client and the `request_uri` the push was answered with. `plain_http` is
+/// as `Request.plain_http`.
+pub fn writePushedUrl(w: *std.Io.Writer, endpoint: []const u8, client_id: []const u8, request_uri: []const u8, plain_http: []const []const u8) WriteError!void {
+    var separator = try writeEndpoint(w, endpoint, plain_http);
     try param(w, &separator, .{ .name = "client_id", .value = client_id });
     try param(w, &separator, .{ .name = "request_uri", .value = request_uri });
 }
@@ -319,7 +324,12 @@ test "the authorization URL carries PKCE, the resources and the endpoint's own q
     w = .fixed(&buffer);
     try writeUrl(&w, "https://as.example/authorize", .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" });
     try std.testing.expect(std.mem.startsWith(u8, w.buffered(), "https://as.example/authorize?response_type=code&"));
-    try expect.failure(error.NotHttps, writeUrl(&w, "http://as.example/authorize", .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" }));
+    var plain: Request = .{ .client_id = "c", .redirect_uri = "r", .state = "s", .code_challenge = "x" };
+    try expect.failure(error.NotHttps, writeUrl(&w, "http://as.example/authorize", plain));
+    plain.plain_http = &.{"http://as.example"};
+    w = .fixed(&buffer);
+    try writeUrl(&w, "http://as.example/authorize", plain);
+    try std.testing.expect(std.mem.endsWith(u8, w.buffered(), "&code_challenge_method=S256"));
 }
 
 test "the parameters are one list: every member once, in order, client_id left out when asked" {
@@ -334,7 +344,7 @@ test "the parameters are one list: every member once, in order, client_id left o
     try expect.equal(@as(usize, 6), count);
     var buffer: [256]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buffer);
-    try writePushedUrl(&w, "https://as.example/authorize", "s6BhdRkqt3", "urn:ietf:params:oauth:request_uri:6esc_11ACC5bwc014ltc14eY22c");
+    try writePushedUrl(&w, "https://as.example/authorize", "s6BhdRkqt3", "urn:ietf:params:oauth:request_uri:6esc_11ACC5bwc014ltc14eY22c", &.{});
     try std.testing.expectEqualStrings("https://as.example/authorize?client_id=s6BhdRkqt3&request_uri=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3A6esc_11ACC5bwc014ltc14eY22c", w.buffered());
 }
 
