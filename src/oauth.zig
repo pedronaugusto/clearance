@@ -109,6 +109,9 @@ pub const register = http_flow.register;
 pub const Refresher = http.Refresher;
 pub const FreshOptions = Refresher.FreshOptions;
 pub const FreshError = Refresher.FreshError;
+/// Requests to one protected resource, each with the store's token on it,
+/// renewed when it expires or is refused.
+pub const ResourceClient = http.ResourceClient;
 pub const TokenOptions = http_flow.TokenOptions;
 /// What a flow's exchange needs beyond the parties the flow keeps.
 pub const ExchangeOptions = http_flow.ExchangeOptions;

@@ -427,3 +427,65 @@ test "a stored set naming no client signs in" {
     // Its refresh token was never sent.
     try expect.equal(@as(u32, 0), e.requests.load(.monotonic));
 }
+
+test "a task waits for another's renewal as long as it said, and the renewal goes on" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var e: Endpoint = undefined;
+    try e.start(io);
+    defer e.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    try keep(&memory.store, io, 10, "app");
+    var refresher: oauth.Refresher = .init(gpa, &memory.store, .{});
+    defer refresher.deinit();
+
+    var first: Answer = .{};
+    defer first.deinit();
+    var second: Answer = .{ .options = .{ .wait = .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } } } };
+    defer second.deinit();
+    var refreshing = io.concurrent(Answer.ask, .{ &first, &refresher, io, &http, &e.metadata }) catch return error.SkipZigTest;
+    defer refreshing.cancel(io); // awaited below, unless the test ended before
+    try e.asked.wait(io);
+    // The second task's time, which only this test moves.
+    var clock: shakedown.Clock = .init(io, .{});
+    var waiting = io.concurrent(Answer.ask, .{ &second, &refresher, clock.io(), &http, &e.metadata }) catch return error.SkipZigTest;
+    defer waiting.cancel(io); // awaited below, unless the test ended before
+    try clock.awaitArmed(1, .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } });
+    clock.advance(.fromSeconds(5));
+    waiting.await(io);
+    try expect.equal(@as(?oauth.FreshError, error.TimedOut), second.failure);
+    e.go.set(io);
+    refreshing.await(io);
+    try expect.equal(@as(?oauth.FreshError, null), first.failure);
+    try testing.expectEqualStrings("at-1", first.set.?.access_token);
+    try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
+}
+
+test "a refused access token is renewed before its time, and once however many name it" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var e: Endpoint = undefined;
+    try e.start(io);
+    defer e.stop(io);
+    e.go.set(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    try keep(&memory.store, io, 3600, "app");
+    var refresher: oauth.Refresher = .init(gpa, &memory.store, .{});
+    defer refresher.deinit();
+    for (0..3) |_| {
+        var set = (try refresher.fresh(io, &http, key, &e.metadata, app, .{ .refused = "at-0" })).?;
+        defer set.deinit();
+        try testing.expectEqualStrings("at-1", set.access_token);
+    }
+    try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
+    // One that cannot be renewed is no token at all, though it has not expired.
+    try keep(&memory.store, io, 3600, "other");
+    try expect.equal(@as(?oauth.TokenSet, null), try refresher.fresh(io, &http, key, &e.metadata, app, .{ .refused = "at-0" }));
+    try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
+}

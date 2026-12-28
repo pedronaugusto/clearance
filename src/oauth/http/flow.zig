@@ -700,13 +700,8 @@ pub fn userinfo(comptime Claims: type, arena: std.mem.Allocator, io: std.Io, htt
     while (true) : (attempt += 1) {
         var answer = switch (set.token_type) {
             .bearer => blk: {
-                const prefix = "Bearer ";
-                var authorization = aegis.SecretBytes.init(arena, prefix.len + set.access_token.len) catch return error.OutOfMemory;
+                var authorization = try fetch.bearerValue(arena, set.access_token);
                 defer authorization.deinit(arena);
-                // glint-ignore: Z026 -- the capacity was just allocated at this length
-                authorization.resizeWithinCapacity(prefix.len + set.access_token.len) catch unreachable;
-                @memcpy(authorization.exposeMut()[0..prefix.len], prefix);
-                @memcpy(authorization.exposeMut()[prefix.len..], set.access_token);
                 break :blk try fetch.getProtected(arena, io, http, endpoint, authorization.expose(), null, options.max_bytes, options.fetch);
             },
             .dpop => blk: {

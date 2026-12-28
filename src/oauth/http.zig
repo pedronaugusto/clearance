@@ -9,6 +9,8 @@ pub const discovery = @import("http/discovery.zig");
 pub const flow = @import("http/flow.zig");
 /// A store's tokens kept fresh, one refresh at a time per key.
 pub const Refresher = @import("http/Refresher.zig");
+/// Requests to one resource with a store's token on them.
+pub const ResourceClient = @import("http/ResourceClient.zig");
 /// A JWK set kept from a `jwks_uri`.
 pub const RemoteKeySet = @import("http/RemoteKeySet.zig");
 /// Token introspection with its answers kept briefly.
@@ -21,6 +23,7 @@ test {
     _ = discovery;
     _ = flow;
     _ = Refresher;
+    _ = ResourceClient;
     _ = RemoteKeySet;
     _ = Introspector;
     _ = bearer;

@@ -154,7 +154,9 @@ defer lease.release();
 reads the redirect and exchanges the code, with the server, the client and
 the DPoP key the flow began with; an `oauth.Refresher` keeps a store's
 tokens refreshed, one refresh at a time per key however many tasks ask, and
-a refresh token once sent has its answer saved before a cancel is met. A
+a refresh token once sent has its answer saved before a cancel is met. An
+`oauth.ResourceClient` sends requests to one resource with those tokens on
+them, and renews once when the resource answers 401. A
 renewal has 30 seconds; an `Io` with no task to spare cannot open a connection
 under a timeout and takes `.exchange = null`, where a cancel waits for as long
 as the server does.

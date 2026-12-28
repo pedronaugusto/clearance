@@ -1134,7 +1134,7 @@ test "tokens another refresher renewed first are used and kept" {
     }
 }
 
-test "renewed tokens are saved through a cancel, and handed over when the store fails" {
+test "renewed tokens are saved through a cancel, and kept to save again when the store fails" {
     const gpa = testing.allocator;
     const io = testing.io;
     var p: Provider = undefined;
@@ -1155,24 +1155,50 @@ test "renewed tokens are saved through a cancel, and handed over when the store 
     var contended: Contended = .{ .memory = &memory, .full = true };
     var refresher: oauth.Refresher = .init(gpa, &contended.store, .{});
     defer refresher.deinit();
-    var unsaved: ?oauth.TokenSet = null;
-    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{ .unsaved = &unsaved }));
-    try testing.expectEqualStrings("rt2", unsaved.?.refresh_token.?);
-    unsaved.?.deinit();
-    // With nowhere to hand them, they are freed.
+    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{}));
+    // The store still has "rt1", which the server took: the next call saves
+    // what came for it, and the server, which would refuse it, is not asked.
+    {
+        var set = (try refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{})).?;
+        defer set.deinit();
+        try testing.expectEqualStrings("at2", set.access_token);
+        var kept = (try memory.store.load(gpa, io, key)).?;
+        defer kept.deinit();
+        try testing.expectEqualStrings("rt2", kept.refresh_token.?);
+    }
+    // A sign-in that saved over the spent set wins over what came for it.
     p.refresh_token = "rt1";
+    try memory.store.save(io, key, &old);
+    contended.full = true;
+    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{}));
+    {
+        p.refresh_token = "rt9";
+        var signed_in = try oauth.TokenSet.init(gpa, .{ .client_id = "app", .access_token = "new", .refresh_token = "rt9", .expires_at = @intCast(now_s) });
+        defer signed_in.deinit();
+        try memory.store.save(io, key, &signed_in);
+        var set = (try refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{})).?;
+        defer set.deinit();
+        // Only "rt9" is taken now, so this came for it.
+        try testing.expectEqualStrings("at2", set.access_token);
+    }
+    // One the store never takes is freed with the refresher.
+    p.refresh_token = "rt1";
+    try memory.store.save(io, key, &old);
     contended.full = true;
     try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &server.value, .{ .id = "app" }, .{}));
 
     p.refresh_token = "rt1";
+    // Another set under another key, so that what is kept above is not saved.
+    const second = "https://other.example/mcp";
+    try memory.store.save(io, second, &old);
     var saving: Io.Event = .unset;
     contended.saving = &saving;
-    var running = io.concurrent(oauth.Refresher.fresh, .{ &refresher, io, &http, key, &server.value, .{ .id = "app" }, .{} }) catch return error.SkipZigTest;
+    var running = io.concurrent(oauth.Refresher.fresh, .{ &refresher, io, &http, second, &server.value, .{ .id = "app" }, .{} }) catch return error.SkipZigTest;
     saving.waitUncancelable(io);
     var set = (try running.cancel(io)).?;
     defer set.deinit();
     try testing.expectEqualStrings("at2", set.access_token);
-    var kept = (try memory.store.load(gpa, io, key)).?;
+    var kept = (try memory.store.load(gpa, io, second)).?;
     defer kept.deinit();
     try testing.expectEqualStrings("rt2", kept.refresh_token.?);
 }

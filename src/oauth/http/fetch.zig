@@ -75,6 +75,18 @@ pub const Options = struct {
     diagnostics: ?*uplink.Diagnostics = null,
 };
 
+/// The `Authorization` value that presents `token` as Bearer (RFC 6750 §2.1),
+/// in wiped memory.
+pub fn bearerValue(gpa: std.mem.Allocator, token: []const u8) error{OutOfMemory}!aegis.SecretBytes {
+    const prefix = "Bearer ";
+    var value = aegis.SecretBytes.init(gpa, prefix.len + token.len) catch return error.OutOfMemory;
+    // glint-ignore: Z026 -- the capacity was just allocated at this length
+    value.resizeWithinCapacity(prefix.len + token.len) catch unreachable;
+    @memcpy(value.exposeMut()[0..prefix.len], prefix);
+    @memcpy(value.exposeMut()[prefix.len..], token);
+    return value;
+}
+
 /// GETs the JSON document at `target`.
 pub fn get(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, limit: Bytes, options: Options) Error!Answer {
     return getWith(gpa, io, http, target, &.{.{ .name = "Accept", .value = "application/json" }}, limit, options);
@@ -177,14 +189,8 @@ pub fn postJson(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target
     };
     var count: usize = 2;
     if (bearer) |token| {
-        const prefix = "Bearer ";
-        authorization = aegis.SecretBytes.init(gpa, prefix.len + token.len) catch return error.OutOfMemory;
-        // glint-ignore: Z026 -- the capacity was just allocated at this length
-        authorization.?.resizeWithinCapacity(prefix.len + token.len) catch unreachable;
-        const bytes = authorization.?.exposeMut();
-        @memcpy(bytes[0..prefix.len], prefix);
-        @memcpy(bytes[prefix.len..], token);
-        headers[2] = .{ .name = "Authorization", .value = bytes };
+        authorization = try bearerValue(gpa, token);
+        headers[2] = .{ .name = "Authorization", .value = authorization.?.expose() };
         count = 3;
     }
     return post(gpa, io, http, target, headers[0..count], body, limit, options);

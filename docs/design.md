@@ -180,7 +180,10 @@ store a cancel waits, for `exchange` and the store's own time at most, and the s
 An `Io` with no task to spare bounds an exchange on a connection already open, and cannot open one
 under a timeout: there `exchange` is null, and a cancel waits for as long as the server takes.
 When `exchange` ends a renewal nobody knows whether the server took the token: the call is
-`TimedOut` and the store keeps what it had, which the next call sends again. Refused
+`TimedOut` and the store keeps what it had, which the next call sends again. A set the store fails
+to save stays with the refresher, and the next call saves it before anything else, unless somebody
+has saved over the set it came from. Whoever waits has a deadline of its own (`FreshOptions.wait`),
+which never ends a renewal. Refused
 `invalid_grant`, it reads the store again before it forgets, for another refresher on the same
 store may have renewed the set. A set that names no client, or another, is used until it expires
 and never refreshed. One that expired with no refresh token is left where it is, for a sign-in
@@ -251,10 +254,11 @@ them beside the principal, from a JWT or an introspection answer alike.
 to one origin with the set's token, as Bearer or with a DPoP proof. The origin is fixed when it is
 made: a request to another is refused before a token is looked up, and no redirect is followed with
 one (uplink drops `Authorization` across origins, but not a DPoP proof, and a 3xx to the same origin may
-be a new `htu`), so a 3xx is the caller's. A 401 `invalid_token` renews once, naming the token
-that was refused: whoever comes second with the same one finds the set already renewed and does
+be a new `htu`), so a 3xx is the caller's. A 401 renews once, unless its challenge names a reason other
+than the token, and names the token that was refused: whoever comes second with the same one finds the set already renewed and does
 not spend the refresh token again. The request is then sent once more if its body can be, and the
-second answer is the caller's whatever it is. It takes uplink's client and `io` per call, as the flows do.
+second answer is the caller's whatever it is. A request's timeout bounds its wait for another's
+renewal and never a renewal of its own, whose answer holds the only refresh token still good. It takes uplink's client and `io` per call, as the flows do.
 
 **Any other grant.** `token.Grant.other` is a grant type and its parameters, sent through the same
 request, client authentication, DPoP proof and answer as the grants clearance knows.

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `oauth.FreshOptions.unsaved` is gone, and `oauth.FreshOptions` has the new fields `wait` and `refused`. A renewed set the store fails to save stays with the `oauth.Refresher`, which saves it at the next `fresh` of its key. Migration: drop the field; call `fresh` again once the store works.
+
 ### Added
 
 - `clearance.encoded`: keys from PEM and DER. `encoded.publicKey` reads a `PUBLIC KEY`, `encoded.certificateKey` the key of a certificate, held to its keyUsage, and `encoded.privateKey` a private key in PKCS#8 (encrypted too), PKCS#1 or SEC 1. Each is held to what a JWK is held to, and `jwk.About` says what the bytes do not: the purpose, the `kid`, the one algorithm. A certificate's chain, dates and revocation are not checked here.
@@ -16,6 +20,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Several names for one verifier: `jwt.Validation.other_audiences`, `jwt.Inspection.other_audiences`, `access_token.Expected.other_audiences` and `oauth.bearer.Verifier.other_resources`.
 - The claim a check refused is named: `jws.Diagnostics.claim` (and `jwt.Inspection.claim`) holds the name of the claim that is absent or of the wrong type, a registered one or the caller's.
 - `oauth.bearer.Verifier.verifyClaims`: the claims of the caller's type beside the principal, from a JWT or an introspection answer; `oauth.introspection.Introspection.json` is the whole answer, and `access_token.Verified` has the token's `payload`. `jwt.decode` reads a verified token's claims into a type.
+- `oauth.ResourceClient`: requests to one protected resource with a store's token on them, as Bearer or with a DPoP proof. The token is renewed when it is about to expire and once when the resource answers 401, one renewal for all tasks; it goes to no other origin, and no redirect is followed with it.
+- `oauth.FreshOptions.wait`: how long a task waits for another's renewal. `oauth.FreshOptions.refused`: an access token the resource refused, renewed before its time.
 
 ### Changed
 

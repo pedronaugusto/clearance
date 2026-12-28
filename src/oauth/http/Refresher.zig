@@ -12,6 +12,9 @@
 //! the answer holds the only refresh token that is still good. The task then
 //! has its set, and meets the cancel at its next cancelation point.
 //!
+//! A set the store fails to save is kept here, for the refresh token in the
+//! store is spent: the next call for the key saves it before anything else.
+//!
 //! A store shared with other refreshers, in this process or another, is
 //! read again when the server refuses a refresh token: what another saved
 //! meanwhile is the set to use.
@@ -59,18 +62,20 @@ pub const Options = struct {
     exchange: ?std.Io.Duration = .fromSeconds(30),
 };
 
-/// How `fresh` renews a set, and who keeps the new tokens when the store
-/// cannot.
+/// How `fresh` renews a set, and how long it waits for another task that does.
 pub const FreshOptions = struct {
     /// Its timeout counts for a renewal where it ends before
     /// `Options.exchange` does, or where that is null.
     token: flow.TokenOptions = .{},
-    /// Given the renewed tokens, the caller's to save again and to free,
-    /// when the store fails to save them (`fresh` returns the store's error);
-    /// left as it is otherwise, and for a task that waited for another's
-    /// renewal. The server has most often retired the refresh token still in
-    /// the store, so with null here a failed save costs a sign-in.
-    unsaved: ?*?TokenSet = null,
+    /// How long this task waits for the renewal of another, which goes on
+    /// without it: `TimedOut` after that. It does not end a renewal this task
+    /// makes, whose answer holds the only refresh token still good.
+    wait: std.Io.Timeout = .none,
+    /// An access token the resource refused (RFC 6750 §3.1's
+    /// `invalid_token`): a set that still has it is renewed before its time.
+    /// One that has another is not, for a task that was refused the same one
+    /// has renewed it already.
+    refused: ?[]const u8 = null,
 };
 
 /// What `fresh` can fail with: the renewal's errors, whichever task made it,
@@ -86,11 +91,43 @@ pub const FreshError = flow.RefreshError || store.LoadError || store.SaveError |
 gpa: std.mem.Allocator,
 tokens: *store.TokenStore,
 options: Options,
-/// The renewals under way, by key. A key is borrowed from the task that
-/// renews it, which takes the entry out before it returns.
-renewals: Locks.Ordered(aegis.BlockingGuarded(Renewals), 0) = .init(.init(.empty)),
+/// The renewals under way, and the sets the store did not take.
+renewals: Locks.Ordered(aegis.BlockingGuarded(Renewals), 0) = .init(.init(.{})),
 
-const Renewals = std.StringHashMapUnmanaged(*Renewal);
+const Renewals = struct {
+    /// By key. A key is borrowed from the task that renews it, which takes
+    /// the entry out before it returns.
+    under_way: std.StringHashMapUnmanaged(*Renewal) = .empty,
+    /// By the entry's own key. The task whose turn it is to renew a key is
+    /// the only one that has its entry.
+    unsaved: std.StringHashMapUnmanaged(*Unsaved) = .empty,
+};
+
+/// Where a renewed set is until the store has it. Made before the refresh
+/// token is sent, so nothing can fail between the answer and its keeping.
+const Unsaved = struct {
+    key: []u8,
+    /// The SHA-256 of the refresh token spent for `set`.
+    spent: [32]u8 = @splat(0),
+    set: ?TokenSet = null,
+
+    fn hash(refresh_token: []const u8) [32]u8 {
+        var out: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(refresh_token, &out, .{});
+        return out;
+    }
+
+    /// Whether `stored` is the set this one was renewed from.
+    fn replaces(u: *const Unsaved, stored: *const TokenSet) bool {
+        return u.set != null and std.mem.eql(u8, &u.spent, &hash(stored.refresh_token orelse return false));
+    }
+
+    fn destroy(u: *Unsaved, gpa: std.mem.Allocator) void {
+        if (u.set) |*set| set.deinit();
+        gpa.free(u.key);
+        gpa.destroy(u);
+    }
+};
 
 /// One task's renewal of one key, freed by the last task that leaves it.
 const Renewal = struct {
@@ -116,28 +153,37 @@ pub fn init(gpa: std.mem.Allocator, tokens: *store.TokenStore, options: Options)
     return .{ .gpa = gpa, .tokens = tokens, .options = options };
 }
 
-/// Once no task is in `fresh`.
+/// Once no task is in `fresh`. A set the store never took is wiped: a sign-in
+/// is due for its key.
 pub fn deinit(r: *Refresher) void {
     const renewals = r.renewals.teardown();
-    aegis.assert.invariant(renewals.count() == 0, "renewals.count() == 0");
-    renewals.deinit(r.gpa);
+    aegis.assert.invariant(renewals.under_way.count() == 0, "renewals.under_way.count() == 0");
+    renewals.under_way.deinit(r.gpa);
+    var unsaved = renewals.unsaved.valueIterator();
+    while (unsaved.next()) |entry| entry.*.destroy(r.gpa);
+    renewals.unsaved.deinit(r.gpa);
     r.* = undefined;
 }
 
 /// The tokens the store keeps under `key` for `client`, renewed at `server`
-/// and saved first when the access token expires within the margin. The
-/// caller's to `deinit`.
+/// and saved first when the access token expires within the margin or is
+/// `options.refused`. The caller's to `deinit`.
 ///
 /// Null when a sign-in is due: none are kept, or the kept ones are spent.
 /// Those refused by the server as `invalid_grant` are forgotten. Those that
 /// expired with no refresh token, or as another client's or no named
 /// client's, stay where they are: the sign-in saves over the first, and the
 /// others are left for whoever they belong to. Until it expires, such a set
-/// is given as it is.
+/// is given as it is, unless its access token is the refused one.
 ///
 /// One task at a time renews a key, with the server, the client and the
 /// options it was called with. The others wait for it: they take the set it
 /// saved, though it be within the margin again, or its failure.
+///
+/// When the store fails to save a renewed set, its error is what this returns
+/// and the refresher keeps the set: the next call for `key` saves it, and
+/// asks nothing of the server, unless a sign-in or another refresher has
+/// saved over the set it was renewed from.
 ///
 /// After `error.Canceled` the store holds no refresh token this task sent. A
 /// cancel that lands once the token is sent waits for the renewal to end,
@@ -146,8 +192,10 @@ pub fn deinit(r: *Refresher) void {
 /// (`Options.exchange`).
 pub fn fresh(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, options: FreshOptions) FreshError!?TokenSet {
     var margin = r.options.margin;
+    var refused = options.refused;
+    const wait = aegis.units.clampTimeout(options.wait).toDeadline(io);
     while (true) {
-        switch (try r.look(io, key, client, margin)) {
+        switch (try r.look(io, key, client, margin, refused)) {
             .answer => |answer| return answer,
             .due => |due| {
                 // Read again by the task whose turn it is.
@@ -157,7 +205,7 @@ pub fn fresh(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, s
                 if (set.token_type == .dpop and options.token.dpop == null) return error.DpopRequired;
             },
         }
-        switch (try r.join(io, key)) {
+        switch (try r.join(io, key, wait)) {
             .renew => |renewal| {
                 const result = r.renew(io, http, key, server, client, options);
                 r.finish(io, key, renewal, if (result) |_| .settled else |err| switch (err) {
@@ -166,7 +214,10 @@ pub fn fresh(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, s
                 });
                 return result;
             },
-            .settled => margin = .zero,
+            .settled => {
+                margin = .zero;
+                refused = null;
+            },
             .canceled => {},
         }
     }
@@ -179,14 +230,15 @@ const Look = union(enum) {
 };
 
 /// What the store says: the answer already, or that a renewal is due.
-fn look(r: *Refresher, io: std.Io, key: []const u8, client: Client, margin: std.Io.Duration) FreshError!Look {
+fn look(r: *Refresher, io: std.Io, key: []const u8, client: Client, margin: std.Io.Duration, refused: ?[]const u8) FreshError!Look {
     var set = (try r.tokens.load(r.gpa, io, key)) orelse return .{ .answer = null };
     errdefer set.deinit();
     const now = std.Io.Clock.real.now(io);
-    if (!set.expiresWithin(now, margin)) return .{ .answer = set };
+    const usable = if (refused) |token_refused| !std.mem.eql(u8, token_refused, set.access_token) else true;
+    if (usable and !set.expiresWithin(now, margin)) return .{ .answer = set };
     if (set.belongsTo(client.id) and set.refresh_token != null) return .{ .due = set };
     // Still usable for the margin's rest; spent once past its expiry.
-    if (!set.expiresWithin(now, .zero)) return .{ .answer = set };
+    if (usable and !set.expiresWithin(now, .zero)) return .{ .answer = set };
     // Not forgotten: a sign-in may have saved a new set since this one was read.
     set.deinit();
     return .{ .answer = null };
@@ -201,24 +253,26 @@ const Turn = union(enum) {
     canceled,
 };
 
-/// Takes the turn to renew `key`, or waits for the task that has it.
-fn join(r: *Refresher, io: std.Io, key: []const u8) FreshError!Turn {
+/// Takes the turn to renew `key`, or waits for the task that has it until
+/// `wait` is over.
+fn join(r: *Refresher, io: std.Io, key: []const u8, wait: std.Io.Timeout) FreshError!Turn {
     var order: Locks.Context = .{};
     var guard = try r.renewals.acquireOrdered(io, &order);
     defer guard.deinit(io);
-    const renewal = guard.value().get(key) orelse {
+    const renewal = guard.value().under_way.get(key) orelse {
         const mine = try r.gpa.create(Renewal);
         errdefer r.gpa.destroy(mine);
         mine.* = .{};
-        try guard.value().put(r.gpa, key, mine);
+        try guard.value().under_way.put(r.gpa, key, mine);
         return .{ .renew = mine };
     };
     renewal.tasks += 1;
     defer r.leave(renewal);
-    while (renewal.end == null) guard.wait(&renewal.over, io, .none) catch |err| switch (err) {
+    while (renewal.end == null) guard.wait(&renewal.over, io, wait) catch |err| switch (err) {
         error.Canceled => return error.Canceled,
         error.WaiterLimit => return error.WaiterLimit,
-        error.Timeout => unreachable, // unreachable: the wait has no timeout
+        // It may have ended while this task took the lock again.
+        error.Timeout => if (renewal.end == null) return error.TimedOut,
     };
     switch (renewal.end.?) {
         .settled => return .settled,
@@ -232,7 +286,7 @@ fn finish(r: *Refresher, io: std.Io, key: []const u8, renewal: *Renewal, end: Re
     var order: Locks.Context = .{};
     var guard = r.renewals.acquireOrderedUncancelable(io, &order);
     defer guard.deinit(io);
-    _ = guard.value().remove(key);
+    _ = guard.value().under_way.remove(key);
     renewal.end = end;
     renewal.over.broadcast(io);
     r.leave(renewal);
@@ -248,13 +302,23 @@ fn leave(r: *Refresher, renewal: *Renewal) void {
 /// task before may have renewed the set since this one read it.
 fn renew(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, options: FreshOptions) FreshError!?TokenSet {
     while (true) {
-        var set = switch (try r.look(io, key, client, r.options.margin)) {
+        var set = switch (try r.look(io, key, client, r.options.margin, options.refused)) {
             .answer => |answer| return answer,
             .due => |due| due,
         };
         defer set.deinit();
         // A cancel the store did not meet is met here, while it costs nothing.
         try io.checkCancel();
+        if (try r.unsavedOf(io, key)) |unsaved| {
+            if (!unsaved.replaces(&set)) {
+                r.drop(io, unsaved);
+            } else {
+                // Read again as any set is: it may be due itself by now.
+                var saved = try r.save(io, unsaved);
+                saved.deinit();
+                continue;
+            }
+        }
         switch (try r.spend(io, http, key, server, client, &set, options)) {
             .answer => |answer| return answer,
             .superseded => {},
@@ -277,24 +341,74 @@ const Spent = union(enum) {
 fn spend(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, set: *const TokenSet, options: FreshOptions) FreshError!Spent {
     var bounded = options.token;
     bounded.fetch.timeout = r.deadline(io, options.token.fetch.timeout);
+    const unsaved = try r.reserve(io, key);
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    switch (try flow.refresh(r.gpa, io, http, server, client, set, bounded)) {
+    const response = flow.refresh(r.gpa, io, http, server, client, set, bounded) catch |err| {
+        r.drop(io, unsaved);
+        return err;
+    };
+    switch (response) {
         .refused => |e| {
+            r.drop(io, unsaved);
             if (e.code != .invalid_grant) return error.RefreshRefused;
             if (!try r.keeps(io, key, set.refresh_token.?)) return .superseded;
             try r.tokens.forget(io, key);
             return .{ .answer = null };
         },
         .tokens => |renewed| {
-            var kept = renewed;
-            r.tokens.save(io, key, &kept) catch |err| {
-                if (options.unsaved) |unsaved| unsaved.* = kept else kept.deinit();
-                return err;
-            };
-            return .{ .answer = kept };
+            unsaved.spent = Unsaved.hash(set.refresh_token.?);
+            unsaved.set = renewed;
+            return .{ .answer = try r.save(io, unsaved) };
         },
     }
+}
+
+/// The set the store did not take for `key`, if there is one.
+fn unsavedOf(r: *Refresher, io: std.Io, key: []const u8) std.Io.Cancelable!?*Unsaved {
+    var order: Locks.Context = .{};
+    var guard = try r.renewals.acquireOrdered(io, &order);
+    defer guard.deinit(io);
+    return guard.value().unsaved.get(key);
+}
+
+/// An entry for the set a renewal of `key` is about to bring. There is none
+/// yet: the task whose turn it is has saved or dropped the one before.
+fn reserve(r: *Refresher, io: std.Io, key: []const u8) (std.Io.Cancelable || std.mem.Allocator.Error)!*Unsaved {
+    const mine = blk: {
+        const own_key = try r.gpa.dupe(u8, key);
+        errdefer r.gpa.free(own_key);
+        const entry = try r.gpa.create(Unsaved);
+        entry.* = .{ .key = own_key };
+        break :blk entry;
+    };
+    errdefer mine.destroy(r.gpa);
+    var order: Locks.Context = .{};
+    var guard = try r.renewals.acquireOrdered(io, &order);
+    defer guard.deinit(io);
+    try guard.value().unsaved.put(r.gpa, mine.key, mine);
+    return mine;
+}
+
+/// Saves the entry's set, which is the caller's then; the entry keeps it when
+/// the store fails.
+fn save(r: *Refresher, io: std.Io, unsaved: *Unsaved) store.SaveError!TokenSet {
+    try r.tokens.save(io, unsaved.key, &unsaved.set.?);
+    const saved = unsaved.set.?;
+    unsaved.set = null;
+    r.drop(io, unsaved);
+    return saved;
+}
+
+/// Takes the entry out and frees it, with the set it still has.
+fn drop(r: *Refresher, io: std.Io, unsaved: *Unsaved) void {
+    {
+        var order: Locks.Context = .{};
+        var guard = r.renewals.acquireOrderedUncancelable(io, &order);
+        defer guard.deinit(io);
+        _ = guard.value().unsaved.remove(unsaved.key);
+    }
+    unsaved.destroy(r.gpa);
 }
 
 /// When a renewal that begins now is given up: `Options.exchange` from now,
