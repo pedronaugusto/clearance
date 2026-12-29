@@ -100,12 +100,14 @@ pub fn bearerValue(gpa: std.mem.Allocator, token: []const u8) error{OutOfMemory}
 
 /// GETs the JSON document at `target`.
 pub fn get(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, limit: Bytes, options: Options) Error!Answer {
-    return getWith(gpa, io, http, target, &.{.{ .name = "Accept", .value = "application/json" }}, limit, options);
+    return getWith(gpa, io, http, target, &.{.{ .name = "Accept", .value = "application/json" }}, null, limit, options);
 }
 
 /// GETs the protected resource at `target` (OpenID Connect's UserInfo)
 /// presenting `authorization` (`Bearer <token>` or `DPoP <token>`), with
-/// `dpop` as its `DPoP` field when given; JSON or a JWT accepted.
+/// `dpop` as its `DPoP` field when given; JSON or a JWT accepted. With a
+/// proof the client's retries are not used: a proof is good for one request
+/// (RFC 9449 §11.1).
 pub fn getProtected(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, authorization: []const u8, dpop: ?[]const u8, limit: Bytes, options: Options) Error!Answer {
     var headers: [3]uplink.Header = .{
         .{ .name = "Accept", .value = "application/json, application/jwt" },
@@ -117,15 +119,16 @@ pub fn getProtected(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, ta
         headers[2] = .{ .name = "DPoP", .value = proof };
         count = 3;
     }
-    return getWith(gpa, io, http, target, headers[0..count], limit, options);
+    return getWith(gpa, io, http, target, headers[0..count], if (dpop != null) uplink.Retries.none else null, limit, options);
 }
 
-fn getWith(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, headers: []const uplink.Header, limit: Bytes, options: Options) Error!Answer {
+fn getWith(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []const u8, headers: []const uplink.Header, retries: ?uplink.Retries, limit: Bytes, options: Options) Error!Answer {
     _ = options.rules().endpoint(target) catch return error.InvalidEndpoint;
     var response = try send(http, io, .{
         .url = target,
         .headers = headers,
         .redirects = .none,
+        .retries = retries,
         .timeout = options.timeout,
         .diagnostics = options.diagnostics,
     });
