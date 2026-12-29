@@ -14,6 +14,13 @@
         "clearance"
       ]
     },
+    "zig build docs -- keys": {
+      "source": "examples/usage.zig",
+      "region": "keys",
+      "imports": [
+        "clearance"
+      ]
+    },
     "zig build docs -- oauth": {
       "source": "examples/discover.zig",
       "region": "oauth",
