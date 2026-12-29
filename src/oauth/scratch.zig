@@ -37,16 +37,15 @@ pub const Scratch = struct {
             s.fixed = .init(s.stack[0..capacity]);
             return;
         }
-        s.heap = aegis.SecretBytes.init(gpa, capacity) catch return error.OutOfMemory;
-        // glint-ignore: Z026 -- the capacity was just allocated at this length
-        s.heap.?.resizeWithinCapacity(capacity) catch unreachable;
+        s.heap = try aegis.SecretBytes.initLength(gpa, capacity);
         s.fixed = .init(s.heap.?.exposeMut());
     }
 
     pub fn deinit(s: *Scratch) void {
         if (s.heap) |*h| return h.deinit(s.gpa);
-        // glint-ignore: A008 -- only what the parser reached is wiped, by its high-water mark; the whole buffer would cost more than the parse
-        std.crypto.secureZero(u8, s.stack[0..s.high]);
+        // As far as the parser reached: an owner of the whole buffer would
+        // wipe all of it, more work than the parse itself.
+        aegis.secret.wipe(s.stack[0..s.high]);
     }
 
     pub fn allocator(s: *Scratch) std.mem.Allocator {

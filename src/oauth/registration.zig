@@ -246,10 +246,8 @@ pub fn readResponse(gpa: std.mem.Allocator, status: u16, body: []const u8, optio
     // the secret among them, lives in it.
     const kept = if (options.previous) |p| p.client_uri.len + p.access_token.len + (if (p.client_secret) |s| s.len else 0) else 0;
     const capacity = body.len * 3 + 4096 + kept;
-    var storage = aegis.SecretBytes.init(gpa, capacity) catch return error.OutOfMemory;
+    var storage = try aegis.SecretBytes.initLength(gpa, capacity);
     errdefer storage.deinit(gpa);
-    // glint-ignore: Z026 -- the capacity was just allocated at this length
-    storage.resizeWithinCapacity(capacity) catch unreachable;
     const bytes = storage.exposeMut();
     @memcpy(bytes[0..body.len], body);
     var fixed: std.heap.FixedBufferAllocator = .init(bytes[body.len .. bytes.len - kept]);

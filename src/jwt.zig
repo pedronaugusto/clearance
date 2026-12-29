@@ -316,8 +316,7 @@ pub fn decryptNested(io: std.Io, token: []const u8, decryption: Decryption, scra
     // Read before the header's strings, which live past the content, are wiped.
     const content_type: ContentType = if (d.header.cty) |cty| (if (mediaTypeIs(cty, "JWT")) .jwt else .other) else .none;
     @memmove(scratch[0..d.plaintext.len], d.plaintext);
-    // glint-ignore: A008 -- the caller's scratch, borrowed: what decryption left past the content is wiped before it is handed back
-    std.crypto.secureZero(u8, scratch[d.plaintext.len..]);
+    aegis.secret.wipe(scratch[d.plaintext.len..]);
     return .{ .alg = d.header.alg, .enc = d.header.enc, .content_type = content_type, .content = scratch[0..d.plaintext.len], .rest = scratch[d.plaintext.len..] };
 }
 

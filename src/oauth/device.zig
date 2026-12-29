@@ -143,9 +143,7 @@ pub fn readAuthorization(gpa: std.mem.Allocator, status: u16, body: []const u8, 
     const strings = [_]?[]const u8{ wire.device_code, wire.user_code, verification_uri, wire.verification_uri_complete };
     var total: usize = 0;
     for (strings) |s| total += if (s) |v| v.len else 0;
-    var storage = aegis.SecretBytes.init(gpa, total) catch return error.OutOfMemory;
-    // glint-ignore: Z026 -- the capacity was just allocated at this length
-    storage.resizeWithinCapacity(total) catch unreachable;
+    var storage = try aegis.SecretBytes.initLength(gpa, total);
     var copied: [strings.len]?[]const u8 = undefined;
     const bytes = storage.exposeMut();
     var at: usize = 0;

@@ -88,8 +88,10 @@ pub const Rules = struct {
 
     fn names(r: Rules, u: Url) bool {
         for (r.plain_http) |text| {
-            // glint-ignore: Z026 -- a rule that is no URL names nothing
-            const named = wire.url.parse(text) catch continue;
+            const named = (wire.url.parse(text) catch |err| switch (err) {
+                // A rule that is no URL names nothing.
+                error.InvalidUrl, error.UnsupportedScheme => null,
+            }) orelse continue;
             if (named.target.len > 1 or std.mem.findScalar(u8, text, '#') != null) continue;
             if (wire.url.sameOrigin(named, u)) return true;
         }

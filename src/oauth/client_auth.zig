@@ -217,9 +217,7 @@ fn basic(gpa: std.mem.Allocator, id: []const u8, secret: []const u8) std.mem.All
     raw[@intCast(form.encodedLength(&.{.{ .name = id, .value = "" }}) - 1)] = ':';
     const prefix = "Basic ";
     const length = prefix.len + std.base64.standard.Encoder.calcSize(raw.len);
-    var out = aegis.SecretBytes.init(gpa, length) catch return error.OutOfMemory;
-    // glint-ignore: Z026 -- the capacity was just allocated at this length
-    out.resizeWithinCapacity(length) catch unreachable;
+    var out = try aegis.SecretBytes.initLength(gpa, length);
     const bytes = out.exposeMut();
     @memcpy(bytes[0..prefix.len], prefix);
     _ = std.base64.standard.Encoder.encode(bytes[prefix.len..], raw);

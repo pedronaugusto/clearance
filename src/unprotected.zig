@@ -2,6 +2,7 @@
 //! 7515 §7.2.1, RFC 7516 §7.2.1): one JSON object, no name in it twice, and
 //! none of its names in another header of the same signature or recipient.
 const std = @import("std");
+const aegis = @import("aegis");
 const strand = @import("strand");
 
 /// The most members an unprotected header holds. Every one is looked for in
@@ -38,8 +39,7 @@ pub const Names = struct {
             for (names.slice()) |earlier| if (m.is(earlier)) return error.InvalidHeader;
             if (names.len == max_members) return error.InvalidHeader;
             names.buffer[names.len] = if (m.escaped) unescaped: {
-                // glint-ignore: Z026 -- the header's names together are shorter than the header
-                const name = m.nameInto(free) catch unreachable;
+                const name = m.nameInto(free) catch aegis.assert.never("the names of a header, as written and so unescaped, are together shorter than it");
                 free = free[name.len..];
                 break :unescaped name;
             } else m.name;

@@ -173,7 +173,7 @@ pub fn lease(r: *RemoteKeySet, io: std.Io, http: *uplink.Client, want: Want) (Le
                     error.Canceled => |e| return e,
                     // Too many tasks wait already: the set held serves, as when a fetch failed.
                     error.WaiterLimit => return usableOr(guard.value(), now),
-                    error.Timeout => unreachable, // unreachable: the wait has no timeout
+                    error.Timeout => aegis.assert.never("the wait has no timeout"),
                 };
                 // Woken by a fetch that ended with an outcome; by a canceled one, not:
                 // then another task fetches, or this one does, on the next pass.

@@ -135,12 +135,11 @@ pub const KeySet = struct {
     /// Reads `{"keys":[...]}`, or a single JWK as a set of one.
     pub fn parse(gpa: std.mem.Allocator, document: []const u8, options: Options) ParseError!KeySet {
         if (options.max_bytes.compare(.fromRaw(document.len)) == .lt) return error.TooLarge;
-        var set: KeySet = .{ .keys = &.{}, .skipped = .initFill(0), .arena = .init(gpa), .secrets = null, .document = try .init(gpa, document.len), .gpa = gpa };
+        var set: KeySet = .{ .keys = &.{}, .skipped = .initFill(0), .arena = .init(gpa), .secrets = null, .document = try .initLength(gpa, document.len), .gpa = gpa };
         errdefer set.deinit();
         const arena = set.arena.allocator();
         // The keys outlive the caller's document: strings read from it borrow the copy.
-        // glint-ignore: Z026 -- the copy is a fresh allocation of the document's length
-        set.document.replace(document) catch unreachable;
+        @memcpy(set.document.exposeMut(), document);
         const json = set.document.expose();
         const parse_options: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } };
         const wires: []const Wire = blk: {
@@ -177,11 +176,7 @@ pub const KeySet = struct {
         for (wires) |w| if (w.k) |k| {
             secret_length += base64url.decodedLength(rawText(k) orelse continue) catch 0;
         };
-        if (options.secrets and secret_length > 0) {
-            set.secrets = try aegis.SecretBytes.init(gpa, secret_length);
-            // glint-ignore: Z026 -- the length is the capacity just allocated
-            set.secrets.?.resizeWithinCapacity(secret_length) catch unreachable;
-        }
+        if (options.secrets and secret_length > 0) set.secrets = try aegis.SecretBytes.initLength(gpa, secret_length);
         var secrets: Secrets = .{ .storage = if (set.secrets) |*s| s.exposeMut() else &.{} };
         const keys = try arena.alloc(Key, wires.len);
         var count: usize = 0;
@@ -397,10 +392,9 @@ pub const PrivateKey = struct {
     /// returns; nothing else holds them.
     pub fn parse(gpa: std.mem.Allocator, document: []const u8, options: PrivateOptions) PrivateError!PrivateKey {
         if (options.max_bytes.compare(.fromRaw(document.len)) == .lt) return error.TooLarge;
-        var text = try aegis.SecretBytes.init(gpa, document.len);
+        var text = try aegis.SecretBytes.initLength(gpa, document.len);
         defer text.deinit(gpa);
-        // glint-ignore: Z026 -- a fresh allocation of the document's length
-        text.replace(document) catch unreachable;
+        @memcpy(text.exposeMut(), document);
         var arena: std.heap.ArenaAllocator = .init(gpa);
         errdefer arena.deinit();
         const parse_options: strand.json.ParseOptions = .{ .ignore_unknown_fields = true, .limits = .{ .depth = 16 } };
@@ -449,10 +443,8 @@ pub const PrivateKey = struct {
             const member_text = rawText(member orelse return error.UnsupportedKey) orelse return error.InvalidKey;
             length += base64url.decodedLength(member_text) catch return error.InvalidKey;
         };
-        var numbers = try aegis.SecretBytes.init(gpa, length);
+        var numbers = try aegis.SecretBytes.initLength(gpa, length);
         defer numbers.deinit(gpa);
-        // glint-ignore: Z026 -- the length is the capacity just allocated
-        numbers.resizeWithinCapacity(length) catch unreachable;
         const storage = numbers.exposeMut();
         var used: usize = 0;
         const private_scalar = decodeInto(storage, &used, d) orelse return error.InvalidKey;
@@ -532,8 +524,7 @@ pub const PrivateKey = struct {
             // What the writer lacks is memory: it writes nowhere else.
             error.WriteFailed => error.OutOfMemory,
             error.InvalidKid => error.InvalidKid,
-            // unreachable: a private key's public half is no secret
-            error.NotPublic => unreachable,
+            error.NotPublic => aegis.assert.never("a private key's public half is no secret"),
         };
         return document;
     }

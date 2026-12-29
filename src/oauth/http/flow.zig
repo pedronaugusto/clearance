@@ -553,10 +553,8 @@ pub const AuthorizationFlow = struct {
         if (flow.response_mode) |mode| if (mode.signed()) return error.SignedAnswerAsked;
         const query = flow.answerIn(redirect);
         // The code is a secret until spent: decoded into wiped memory.
-        var scratch = aegis.SecretBytes.init(gpa, query.len) catch return error.OutOfMemory;
+        var scratch = try aegis.SecretBytes.initLength(gpa, query.len);
         defer scratch.deinit(gpa);
-        // glint-ignore: Z026 -- the capacity was just allocated at this length
-        scratch.resizeWithinCapacity(query.len) catch unreachable;
         const callback = try authorize.readCallback(query, .{
             .state = &flow.state,
             .issuer = flow.server.issuer,
@@ -573,10 +571,8 @@ pub const AuthorizationFlow = struct {
         const query = flow.answerIn(redirect);
         const length = jarm.scratchLength(query.len);
         // The code is a secret until spent: decoded into wiped memory.
-        var scratch = aegis.SecretBytes.init(gpa, length) catch return error.OutOfMemory;
+        var scratch = try aegis.SecretBytes.initLength(gpa, length);
         defer scratch.deinit(gpa);
-        // glint-ignore: Z026 -- the capacity was just allocated at this length
-        scratch.resizeWithinCapacity(length) catch unreachable;
         const callback = try jarm.read(query, signed.keys, .{
             .state = &flow.state,
             .issuer = flow.server.issuer,
@@ -910,7 +906,7 @@ pub fn userinfo(comptime Claims: type, arena: std.mem.Allocator, io: std.Io, htt
             },
             .dpop => blk: {
                 var headers = options.dpop.?.headers(arena, io, "GET", endpoint, set) catch |err| return switch (err) {
-                    error.NotBound => unreachable, // a DPoP set
+                    error.NotBound => aegis.assert.never("the set is of the DPoP type"),
                     else => |e| e,
                 };
                 defer headers.deinit();

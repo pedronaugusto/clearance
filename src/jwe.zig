@@ -775,10 +775,9 @@ const Draw = struct {
                 .p521 => .{ .ec = .{ .curve = .p521, .d = private } },
                 .x25519 => .{ .x25519 = .{ .d = private } },
             };
-            // unreachable: a test script holds a valid private key
             return cloak.PrivateKey.fromComponents(gpa, components) catch |err| switch (err) {
                 error.OutOfMemory => error.OutOfMemory,
-                else => unreachable,
+                else => aegis.assert.never("a test script holds a valid private key"),
             };
         }
         return cloak.PrivateKey.generate(gpa, d.io.?, switch (curve) {
@@ -791,8 +790,7 @@ const Draw = struct {
             error.EntropyUnavailable => error.EntropyUnavailable,
             // A cancel that lands while the key is drawn is the caller's.
             error.Canceled => error.Canceled,
-            // unreachable: only RSA's search can run out
-            error.GenerationFailed => unreachable,
+            error.GenerationFailed => aegis.assert.never("only RSA's search can run out"),
         };
     }
 };
@@ -1050,8 +1048,7 @@ fn agreeTo(gpa: std.mem.Allocator, arena: std.mem.Allocator, draw: Draw, r: Reci
     var epk_json: Writer.Allocating = .init(arena);
     jwk.writePublic(&epk_json.writer, epk) catch |err| return switch (err) {
         error.WriteFailed => error.OutOfMemory,
-        // unreachable: an EC or OKP key is public
-        error.NotPublic => unreachable,
+        error.NotPublic => aegis.assert.never("the EC or OKP key written is a public half"),
     };
     out.epk = epk_json.written();
     var z_buffer_owner: aegis.Secret([cloak.PrivateKey.max_shared]u8) = .init(undefined);

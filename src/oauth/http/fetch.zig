@@ -91,9 +91,7 @@ pub const Options = struct {
 /// in wiped memory.
 pub fn bearerValue(gpa: std.mem.Allocator, token: []const u8) error{OutOfMemory}!aegis.SecretBytes {
     const prefix = "Bearer ";
-    var value = aegis.SecretBytes.init(gpa, prefix.len + token.len) catch return error.OutOfMemory;
-    // glint-ignore: Z026 -- the capacity was just allocated at this length
-    value.resizeWithinCapacity(prefix.len + token.len) catch unreachable;
+    var value = try aegis.SecretBytes.initLength(gpa, prefix.len + token.len);
     @memcpy(value.exposeMut()[0..prefix.len], prefix);
     @memcpy(value.exposeMut()[prefix.len..], token);
     return value;
@@ -276,14 +274,11 @@ fn readSecret(gpa: std.mem.Allocator, io: std.Io, response: *uplink.Response, li
             }
             out.reserve(gpa, @min(limit, out.capacity() * 2)) catch return error.OutOfMemory;
         }
-        const at = out.len();
-        // glint-ignore: Z026 -- within the capacity just checked
-        out.resizeWithinCapacity(out.capacity()) catch unreachable;
-        const n = reader.readSliceShort(out.exposeMut()[at..]) catch return readFailure(response);
-        // glint-ignore: Z026 -- shrinking within the capacity
-        out.resizeWithinCapacity(at + n) catch unreachable;
+        const room = out.unusedCapacitySlice();
+        const n = reader.readSliceShort(room) catch return readFailure(response);
+        out.commit(n);
         // A short read is the body's end.
-        if (at + n < out.capacity()) return out;
+        if (n < room.len) return out;
     }
 }
 

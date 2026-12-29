@@ -237,10 +237,8 @@ pub fn readAuthorization(gpa: std.mem.Allocator, status: u16, body: []const u8, 
     };
     if (!isRequestId(wire.auth_req_id) or wire.expires_in == 0) return error.InvalidResponse;
     const id = wire.auth_req_id;
-    var storage = aegis.SecretBytes.init(gpa, id.len) catch return error.OutOfMemory;
-    // glint-ignore: Z026 -- the capacity was just allocated at this length
-    storage.resizeWithinCapacity(id.len) catch unreachable;
-    const kept = storage.exposeMut()[0..id.len];
+    var storage = try aegis.SecretBytes.initLength(gpa, id.len);
+    const kept = storage.exposeMut();
     @memcpy(kept, id);
     const now: i64 = time.unixSeconds(options.now);
     return .{ .authorization = .{
