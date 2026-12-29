@@ -181,8 +181,8 @@ An `Io` with no task to spare bounds an exchange on a connection already open, a
 under a timeout: there `exchange` is null, and a cancel waits for as long as the server takes.
 When `exchange` ends a renewal nobody knows whether the server took the token: the call is
 `TimedOut` and the store keeps what it had, which the next call sends again. A set the store fails
-to save stays with the refresher, and the next call saves it before anything else, unless somebody
-has saved over the set it came from. Whoever waits has a deadline of its own (`FreshOptions.wait`),
+to save stays with the refresher, and the next call saves it before anything else, though the set in
+the store has not expired, unless somebody has saved over the set it came from. Whoever waits has a deadline of its own (`FreshOptions.wait`),
 which never ends a renewal. Refused
 `invalid_grant`, it reads the store again before it forgets, for another refresher on the same
 store may have renewed the set. A set that names no client, or another, is used until it expires

@@ -559,3 +559,75 @@ test "a refused access token is renewed before its time, and once however many n
     try expect.equal(@as(?oauth.TokenSet, null), try refresher.fresh(io, &http, key, &e.metadata, app, .{ .refused = "at-0" }));
     try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
 }
+
+/// A store that fails to save for as long as it is full.
+const Full = struct {
+    store: oauth.TokenStore = .{ .loadFn = load, .saveFn = save, .forgetFn = forget },
+    memory: *oauth.store.Memory,
+    full: bool = true,
+
+    fn load(s: *oauth.TokenStore, gpa: std.mem.Allocator, io: Io, under: []const u8) oauth.store.LoadError!?oauth.TokenSet {
+        const f: *Full = @fieldParentPtr("store", s);
+        return f.memory.store.load(gpa, io, under);
+    }
+
+    fn save(s: *oauth.TokenStore, io: Io, under: []const u8, set: *const oauth.TokenSet) oauth.store.SaveError!void {
+        const f: *Full = @fieldParentPtr("store", s);
+        if (f.full) return error.Unavailable;
+        return f.memory.store.save(io, under, set);
+    }
+
+    fn forget(s: *oauth.TokenStore, io: Io, under: []const u8) Io.Cancelable!void {
+        const f: *Full = @fieldParentPtr("store", s);
+        return f.memory.store.forget(io, under);
+    }
+};
+
+test "a renewed set the store did not take is saved by the next call, though the stored one has not expired" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var e: Endpoint = undefined;
+    try e.start(io);
+    defer e.stop(io);
+    e.go.set(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    try keep(&memory.store, io, 3600, "app");
+    var full: Full = .{ .memory = &memory };
+    var refresher: oauth.Refresher = .init(gpa, &full.store, .{});
+    defer refresher.deinit();
+
+    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &e.metadata, app, .{ .refused = "at-0" }));
+    // A call that names no refused token is told of the store too, and the
+    // server is not asked again.
+    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &e.metadata, app, .{}));
+    full.full = false;
+    {
+        var set = (try refresher.fresh(io, &http, key, &e.metadata, app, .{})).?;
+        defer set.deinit();
+        try testing.expectEqualStrings("at-1", set.access_token);
+        var kept = (try memory.store.load(gpa, io, key)).?;
+        defer kept.deinit();
+        try testing.expectEqualStrings("rt-1", kept.refresh_token.?);
+    }
+    try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
+
+    // One saved over the set it came from is the one to use, though the server
+    // left the refresh token as it was.
+    try keep(&memory.store, io, 3600, "app");
+    full.full = true;
+    try expect.failure(error.Unavailable, refresher.fresh(io, &http, key, &e.metadata, app, .{ .refused = "at-0" }));
+    full.full = false;
+    {
+        const now = @divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s);
+        var other = try oauth.TokenSet.init(gpa, .{ .access_token = "at-other", .refresh_token = "rt-0", .expires_at = @as(i64, @intCast(now)) + 3600, .client_id = "app" });
+        defer other.deinit();
+        try memory.store.save(io, key, &other);
+        var set = (try refresher.fresh(io, &http, key, &e.metadata, app, .{})).?;
+        defer set.deinit();
+        try testing.expectEqualStrings("at-other", set.access_token);
+    }
+    try expect.equal(@as(u32, 2), e.requests.load(.monotonic));
+}

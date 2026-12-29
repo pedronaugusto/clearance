@@ -98,8 +98,8 @@ const Renewals = struct {
     /// By key. A key is borrowed from the task that renews it, which takes
     /// the entry out before it returns.
     under_way: std.StringHashMapUnmanaged(*Renewal) = .empty,
-    /// By the entry's own key. The task whose turn it is to renew a key is
-    /// the only one that has its entry.
+    /// By the entry's own key. The task whose turn it is to renew a key alone
+    /// changes its entry; the others look at it under the lock.
     unsaved: std.StringHashMapUnmanaged(*Unsaved) = .empty,
 };
 
@@ -107,19 +107,26 @@ const Renewals = struct {
 /// token is sent, so nothing can fail between the answer and its keeping.
 const Unsaved = struct {
     key: []u8,
-    /// The SHA-256 of the refresh token spent for `set`.
+    /// `hash` of the set whose refresh token was spent for `set`.
     spent: [32]u8 = @splat(0),
     set: ?TokenSet = null,
 
-    fn hash(refresh_token: []const u8) [32]u8 {
+    /// The SHA-256 of both tokens, for a server may leave the refresh token as
+    /// it was: a set renewed since then has the same one. Neither has a NUL.
+    fn hash(access_token: []const u8, refresh_token: []const u8) [32]u8 {
+        var h: std.crypto.hash.sha2.Sha256 = .init(.{});
+        h.update(access_token);
+        h.update("\x00");
+        h.update(refresh_token);
         var out: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(refresh_token, &out, .{});
+        h.final(&out);
         return out;
     }
 
     /// Whether `stored` is the set this one was renewed from.
     fn replaces(u: *const Unsaved, stored: *const TokenSet) bool {
-        return u.set != null and std.mem.eql(u8, &u.spent, &hash(stored.refresh_token orelse return false));
+        const refresh_token = stored.refresh_token orelse return false;
+        return u.set != null and std.mem.eql(u8, &u.spent, &hash(stored.access_token, refresh_token));
     }
 
     fn destroy(u: *Unsaved, gpa: std.mem.Allocator) void {
@@ -141,8 +148,9 @@ const Renewal = struct {
         /// What came of the refresh token is in the store: a set, or none.
         settled,
         failed: FreshError,
-        /// Its task sent nothing, canceled before it did or finding the set
-        /// good enough for itself: the turn is another's.
+        /// Its task sent nothing, canceled before it did, finding the set good
+        /// enough for itself or without the key it is bound to: the turn is
+        /// another's.
         passed,
     };
 };
@@ -181,9 +189,10 @@ pub fn deinit(r: *Refresher) void {
 /// saved, though it be within the margin again, or its failure.
 ///
 /// When the store fails to save a renewed set, its error is what this returns
-/// and the refresher keeps the set: the next call for `key` saves it, and
-/// asks nothing of the server, unless a sign-in or another refresher has
-/// saved over the set it was renewed from.
+/// and the refresher keeps the set: the next call for `key` saves it, though
+/// the one in the store has not expired, and asks nothing of the server,
+/// unless a sign-in or another refresher has saved over the set it was renewed
+/// from. That call fails as the store does where it fails again.
 ///
 /// After `error.Canceled` the store holds no refresh token this task sent. A
 /// cancel that lands once the token is sent waits for the renewal to end,
@@ -204,12 +213,13 @@ pub fn fresh(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, s
                 // This caller's lack, not to be shared by those who wait.
                 if (set.token_type == .dpop and options.token.dpop == null) return error.DpopRequired;
             },
+            .unsaved => {},
         }
         switch (try r.join(io, key, wait)) {
             .renew => |renewal| {
                 const result = r.renew(io, http, key, server, client, options);
                 r.finish(io, key, renewal, if (result) |given| given.end else |err| switch (err) {
-                    error.Canceled => .passed,
+                    error.Canceled, error.DpopRequired => .passed,
                     else => .{ .failed = err },
                 });
                 return (try result).set;
@@ -227,12 +237,20 @@ const Look = union(enum) {
     answer: ?TokenSet,
     /// A set to renew.
     due: TokenSet,
+    /// The set was renewed, and the store is still to take what came for it.
+    unsaved,
 };
 
-/// What the store says: the answer already, or that a renewal is due.
+/// What the store says: the answer already, or that a renewal is due, or a
+/// save. The last goes before all else, for the refresh token in the store is
+/// spent and its access token may be the refused one.
 fn look(r: *Refresher, io: std.Io, key: []const u8, client: Client, margin: std.Io.Duration, refused: ?[]const u8) FreshError!Look {
     var set = (try r.tokens.load(r.gpa, io, key)) orelse return .{ .answer = null };
     errdefer set.deinit();
+    if (try r.replaced(io, key, &set)) {
+        set.deinit();
+        return .unsaved;
+    }
     const now = std.Io.Clock.real.now(io);
     const usable = if (refused) |token_refused| !std.mem.eql(u8, token_refused, set.access_token) else true;
     if (usable and !set.expiresWithin(now, margin)) return .{ .answer = set };
@@ -310,20 +328,19 @@ fn renew(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, serve
         var set = switch (try r.look(io, key, client, r.options.margin, options.refused)) {
             .answer => |answer| return .{ .set = answer, .end = .passed },
             .due => |due| due,
-        };
-        defer set.deinit();
-        // A cancel the store did not meet is met here, while it costs nothing.
-        try io.checkCancel();
-        if (try r.unsavedOf(io, key)) |unsaved| {
-            if (!unsaved.replaces(&set)) {
-                r.drop(io, unsaved);
-            } else {
+            .unsaved => {
+                const unsaved = (try r.unsavedOf(io, key)) orelse aegis.assert.never("the task whose turn it is alone takes an entry out");
                 // Read again as any set is: it may be due itself by now.
                 var saved = try r.save(io, unsaved);
                 saved.deinit();
                 continue;
-            }
-        }
+            },
+        };
+        defer set.deinit();
+        // A cancel the store did not meet is met here, while it costs nothing.
+        try io.checkCancel();
+        // Renewed from a set somebody has saved over.
+        if (try r.unsavedOf(io, key)) |unsaved| r.drop(io, unsaved);
         switch (try r.spend(io, http, key, server, client, &set, options)) {
             .answer => |answer| return .{ .set = answer, .end = .settled },
             .superseded => {},
@@ -362,11 +379,29 @@ fn spend(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, serve
             return .{ .answer = null };
         },
         .tokens => |renewed| {
-            unsaved.spent = Unsaved.hash(set.refresh_token.?);
-            unsaved.set = renewed;
+            r.hold(io, unsaved, set, renewed);
             return .{ .answer = try r.save(io, unsaved) };
         },
     }
+}
+
+/// Whether a set renewed from `stored`, the store's under `key`, is still to
+/// be saved.
+fn replaced(r: *Refresher, io: std.Io, key: []const u8, stored: *const TokenSet) std.Io.Cancelable!bool {
+    var order: Locks.Context = .{};
+    var guard = try r.renewals.acquireOrdered(io, &order);
+    defer guard.deinit(io);
+    const unsaved = guard.value().unsaved.get(key) orelse return false;
+    return unsaved.replaces(stored);
+}
+
+/// Has the entry keep `renewed`, which came for `spent`, until it is saved.
+fn hold(r: *Refresher, io: std.Io, unsaved: *Unsaved, spent: *const TokenSet, renewed: TokenSet) void {
+    var order: Locks.Context = .{};
+    var guard = r.renewals.acquireOrderedUncancelable(io, &order);
+    defer guard.deinit(io);
+    unsaved.spent = Unsaved.hash(spent.access_token, spent.refresh_token.?);
+    unsaved.set = renewed;
 }
 
 /// The set the store did not take for `key`, if there is one.
@@ -399,21 +434,25 @@ fn reserve(r: *Refresher, io: std.Io, key: []const u8) (std.Io.Cancelable || std
 /// the store fails.
 fn save(r: *Refresher, io: std.Io, unsaved: *Unsaved) store.SaveError!TokenSet {
     try r.tokens.save(io, unsaved.key, &unsaved.set.?);
+    r.takeOut(io, unsaved);
     const saved = unsaved.set.?;
     unsaved.set = null;
-    r.drop(io, unsaved);
+    unsaved.destroy(r.gpa);
     return saved;
 }
 
 /// Takes the entry out and frees it, with the set it still has.
 fn drop(r: *Refresher, io: std.Io, unsaved: *Unsaved) void {
-    {
-        var order: Locks.Context = .{};
-        var guard = r.renewals.acquireOrderedUncancelable(io, &order);
-        defer guard.deinit(io);
-        _ = guard.value().unsaved.remove(unsaved.key);
-    }
+    r.takeOut(io, unsaved);
     unsaved.destroy(r.gpa);
+}
+
+/// Takes the entry out: no other task looks at it from here on.
+fn takeOut(r: *Refresher, io: std.Io, unsaved: *const Unsaved) void {
+    var order: Locks.Context = .{};
+    var guard = r.renewals.acquireOrderedUncancelable(io, &order);
+    defer guard.deinit(io);
+    _ = guard.value().unsaved.remove(unsaved.key);
 }
 
 /// When a renewal that begins now is given up: `Options.exchange` from now,

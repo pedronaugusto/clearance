@@ -45,6 +45,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `access_token.verify`, `id_token.verify` and `id_token.verifyNested` read the caller's claims after every check of the profile, where they read them after the JWT's own checks: a token refused for its binding, its client or its `nonce` says so, whatever the caller's type.
 - `oauth.userinfo` with a DPoP-bound token does not use the HTTP client's `Retries`: a proof is good for one request.
 
+### Fixed
+
+- `oauth.Refresher.fresh` saves a renewed set the store failed to take before it gives any other for its key, though the one in the store has not expired. Until the store takes it, `fresh` fails with the store's error.
+
 ## [0.8.0] - 2026-12-28
 
 ### Breaking
