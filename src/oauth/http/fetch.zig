@@ -10,6 +10,7 @@ const uplink = @import("uplink");
 const url = @import("../url.zig");
 const client_auth = @import("../client_auth.zig");
 const errors = @import("../errors.zig");
+const time = @import("clearance").time;
 
 pub const Bytes = aegis.units.Bytes(usize);
 
@@ -143,7 +144,7 @@ fn getWith(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, target: []c
         error.ConnectionFailed, error.HttpProtocolError, error.BadContentEncoding, error.BodyIncomplete => error.ConnectionFailed,
     };
     errdefer gpa.free(body);
-    var answer: Answer = .{ .status = @backingInt(response.status), .body = body, .fresh_for = uplink.wire.cache.freshFor(&response.headers) };
+    var answer: Answer = .{ .status = @backingInt(response.status), .body = body, .fresh_for = uplink.wire.cache.freshFor(&response.headers, .fromRaw(time.unixSeconds(std.Io.Clock.real.now(io)))) };
     answer.content_type = mediaType(&response);
     if (response.headers.get("dpop-nonce")) |n| if (n.len <= 256) {
         answer.dpop_nonce = .init(n);
