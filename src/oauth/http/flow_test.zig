@@ -309,11 +309,15 @@ test "a sign-in asked for with a max_age holds the ID token's auth_time to the r
     defer flow.deinit();
     try testing.expect(std.mem.endsWith(u8, url.written(), "&acr_values=gold&max_age=0"));
     const begun: i64 = @intCast(@divFloor(flow.begun.nanoseconds, std.time.ns_per_s)); // safe: the clock's seconds fit
+    // Late in its second, and the token read early in one.
+    flow.begun = .{ .nanoseconds = @as(i96, begun) * std.time.ns_per_s + 900 * std.time.ns_per_ms };
     const Case = struct { auth_time: ?i64, err: ?anyerror };
     for ([_]Case{
         // Signed in after the request, the token read half a minute later.
         .{ .auth_time = begun + 10, .err = null },
-        .{ .auth_time = begun - 5, .err = error.AuthenticationTooOld },
+        // In the same second as the request, and in the one before it.
+        .{ .auth_time = begun, .err = null },
+        .{ .auth_time = begun - 1, .err = error.AuthenticationTooOld },
         .{ .auth_time = null, .err = error.AuthenticationTooOld },
     }) |case| {
         var token: std.Io.Writer.Allocating = .init(gpa);
@@ -322,7 +326,7 @@ test "a sign-in asked for with a max_age holds the ID token's auth_time to the r
         var set = try oauth.TokenSet.init(gpa, .{ .access_token = "at", .id_token = token.written() });
         defer set.deinit();
         var scratch: [8192]u8 = undefined;
-        const now: Io.Timestamp = .{ .nanoseconds = flow.begun.nanoseconds + (30 * std.time.ns_per_s) };
+        const now: Io.Timestamp = .{ .nanoseconds = @as(i96, begun + 30) * std.time.ns_per_s + 100 * std.time.ns_per_ms };
         const result = flow.verifyIdToken(void, &set, &.{private.public}, &.{.es256}, now, &scratch);
         if (case.err) |err| try expect.failure(err, result) else _ = try result;
     }

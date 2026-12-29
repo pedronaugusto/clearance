@@ -490,10 +490,13 @@ pub const AuthorizationFlow = struct {
     /// What this flow's ID token is held to.
     fn expected(flow: *const AuthorizationFlow, set: *const TokenSet, algorithms: []const clearance.Algorithm, now: std.Io.Timestamp) clearance.id_token.Expected {
         // Counted back from the request, not from now: with a `max_age` of 0
-        // the user signs in after it, and the token is read later still.
+        // the user signs in after it, and the token is read later still. Both
+        // moments are whole seconds, as `auth_time` is: a sign-in in the
+        // request's own second is not before it.
         const max_age: ?std.Io.Duration = if (flow.max_age) |seconds| blk: {
-            const asked = aegis.units.Duration(.second, u32).fromRaw(seconds).toIoDuration();
-            break :blk .fromNanoseconds(asked.nanoseconds + aegis.units.clampSpan(flow.begun.durationTo(now)).nanoseconds);
+            const begun: time.NumericDate = .fromRaw(time.unixSeconds(flow.begun));
+            const since = begun.saturatingDurationTo(.fromRaw(time.unixSeconds(now)));
+            break :blk .fromSeconds(since.saturatingAdd(.fromRaw(seconds)).raw());
         } else null;
         return .{
             .max_age = max_age,
