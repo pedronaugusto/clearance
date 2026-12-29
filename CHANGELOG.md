@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- `oauth.FreshOptions.unsaved` is gone, and `oauth.FreshOptions` has the new fields `wait` and `refused`. A renewed set the store fails to save stays with the `oauth.Refresher`, which saves it at the next `fresh` of its key. Migration: drop the field; call `fresh` again once the store works.
+- `oauth.Refresher.FreshOptions.unsaved` (`oauth.FreshOptions.unsaved`) is gone, and `oauth.FreshOptions` has the new fields `wait` and `refused`. A renewed set the store fails to save stays with the `oauth.Refresher`, which saves it at the next `fresh` of its key. Migration: drop the field; call `fresh` again once the store works.
 - `oauth.token.Grant` (and its tag) has the new members `other` and `ciba`. Migration: a `switch` over it takes two more prongs.
 - `oauth.AuthorizationFlow` has the new fields `response_mode`, `max_age` and `begun`, which `begin` and `push` fill. Migration: none, unless a program builds the struct itself.
 - `oauth.AuthorizationFlow.FinishError` has the new error `SignedAnswerAsked`, for a request whose `response_mode` asked for a signed answer. Migration: an exhaustive `switch` takes another prong.
