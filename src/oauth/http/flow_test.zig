@@ -52,13 +52,15 @@ const Recorder = struct {
     serving: Io.Future(uplink.Server.ServeError!void),
     base_buffer: [64]u8 = undefined,
     base: []const u8 = "",
-    endpoints: [4][64]u8 = undefined,
+    endpoints: [5][64]u8 = undefined,
     /// The metadata of the server: its endpoints here.
     metadata: oauth.metadata.AuthorizationServer = .{ .issuer = "" },
 
     mutex: Io.Mutex = .init,
     // Guarded by `mutex`.
     last: Seen = .{},
+    /// What the token endpoint refuses its next requests with, in turn.
+    refusals: []const []const u8 = &.{},
 
     fn start(r: *Recorder, io: Io) !void {
         r.* = .{ .http = undefined, .listener = undefined, .serving = undefined };
@@ -70,6 +72,7 @@ const Recorder = struct {
             .token_endpoint = try std.mem.print(&r.endpoints[1], "{s}/token", .{r.base}),
             .device_authorization_endpoint = try std.mem.print(&r.endpoints[2], "{s}/device", .{r.base}),
             .pushed_authorization_request_endpoint = try std.mem.print(&r.endpoints[3], "{s}/par", .{r.base}),
+            .backchannel_authentication_endpoint = try std.mem.print(&r.endpoints[4], "{s}/bc-authorize", .{r.base}),
         };
         r.http = .init(testing.allocator, &r.handler, .{});
         r.serving = io.concurrent(uplink.Server.serve, .{ &r.http, io, &r.listener }) catch return error.SkipZigTest;
@@ -103,12 +106,23 @@ const Recorder = struct {
             try clearance.dpop.verifyProof(io, proof, .{ .algorithms = &.{.es256}, .htm = "POST", .htu = htu, .leeway = .fromSeconds(5) }, Io.Clock.real.now(io), try arena.alloc(u8, clearance.jws.scratchLength(proof.len)), verified);
             one.thumbprint = verified.thumbprint;
         }
+        var refusal: ?[]const u8 = null;
         {
             r.mutex.lockUncancelable(io);
             defer r.mutex.unlock(io);
             r.last = one;
+            if (r.refusals.len != 0 and std.mem.eql(u8, request.path, "/token")) {
+                refusal = r.refusals[0];
+                r.refusals = r.refusals[1..];
+            }
         }
         try response.header("Content-Type", "application/json");
+        if (refusal) |text| {
+            response.status = .bad_request;
+            return response.send(io, text);
+        }
+        if (std.mem.eql(u8, request.path, "/bc-authorize"))
+            return response.send(io, "{\"auth_req_id\":\"r-1\",\"expires_in\":600,\"interval\":1}");
         if (std.mem.eql(u8, request.path, "/par")) {
             response.status = .created;
             return response.send(io, "{\"request_uri\":\"urn:ietf:params:oauth:request_uri:p1\",\"expires_in\":60}");
@@ -354,4 +368,68 @@ test "a registration is read, changed and deleted at its own URL, with its own t
     var elsewhere = managed;
     elsewhere.client_uri = "http://as.example/register/c1";
     try expect.failure(error.InvalidEndpoint, oauth.readRegistration(gpa, io, &http, elsewhere, .{}));
+}
+
+test "a user is asked through the backchannel, polled through pending and slow_down, then the tokens" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var r: Recorder = undefined;
+    try r.start(io);
+    defer r.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var private = try clearance.jwk.PrivateKey.parse(gpa, private_jwk, .{});
+    defer private.deinit();
+    var session: oauth.dpop.Session = .init(try .fromJwk(&private, null));
+    const client: oauth.Client = .{ .id = "call-center", .credentials = .{ .client_secret_post = "s3cret" } };
+
+    var begun = try oauth.BackchannelFlow.begin(gpa, io, &http, &r.metadata, client, .{ .hint = .{ .login_hint = "jane" }, .binding_message = "W4SCT" }, .{ .dpop = &session });
+    const flow = &begun.flow;
+    defer flow.deinit();
+    try r.seen(io).from("/bc-authorize", "call-center", null);
+    try r.seen(io).says("login_hint", "jane");
+    try r.seen(io).says("client_secret", "s3cret");
+    try testing.expectEqualStrings("r-1", flow.authorization.auth_req_id);
+
+    // Set between requests: no request is on its way.
+    r.refusals = &.{ "{\"error\":\"authorization_pending\"}", "{\"error\":\"slow_down\"}", "{\"error\":\"authorization_pending\"}" };
+    try testing.expect(try flow.poll(gpa, io, &http, .{}) == .pending);
+    try r.seen(io).from("/token", "call-center", session.thumbprint());
+    try r.seen(io).says("grant_type", "urn:openid:params:grant-type:ciba");
+    try r.seen(io).says("auth_req_id", "r-1");
+    try testing.expect(try flow.poll(gpa, io, &http, .{}) == .slow_down);
+    // Five seconds more (CIBA Core §11).
+    try expect.equal(@as(u32, 6), flow.authorization.interval);
+
+    flow.authorization.interval = 1;
+    const started = Io.Clock.awake.now(io);
+    var waited = try flow.wait(gpa, io, &http, .{});
+    defer waited.tokens.deinit();
+    try testing.expectEqualStrings("at", waited.tokens.access_token);
+    try testing.expectEqualStrings("openid", waited.tokens.scope.?);
+    try testing.expect(started.durationTo(Io.Clock.awake.now(io)).toMilliseconds() >= 2000);
+}
+
+test "a refusal ends the wait, and an approval about to expire is not asked for" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var r: Recorder = undefined;
+    try r.start(io);
+    defer r.stop(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    const client: oauth.Client = .{ .id = "call-center", .credentials = .{ .client_secret_post = "s3cret" } };
+    const ask: oauth.ciba.Request = .{ .hint = .{ .login_hint = "jane" } };
+    var begun = try oauth.BackchannelFlow.begin(gpa, io, &http, &r.metadata, client, ask, .{});
+    const flow = &begun.flow;
+    defer flow.deinit();
+    r.refusals = &.{"{\"error\":\"transaction_failed\"}"};
+    const answer = try flow.wait(gpa, io, &http, .{});
+    try expect.equal(oauth.errors.Code.transaction_failed, answer.refused.code);
+
+    flow.authorization.interval = 600;
+    try expect.failure(error.Expired, flow.wait(gpa, io, &http, .{}));
+
+    r.metadata.backchannel_authentication_endpoint = null;
+    try expect.failure(error.NoBackchannelEndpoint, oauth.BackchannelFlow.begin(gpa, io, &http, &r.metadata, client, ask, .{}));
 }

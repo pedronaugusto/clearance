@@ -295,7 +295,7 @@ then polls once.
 over `poll`, sleeping the interval, 5 s more on `slow_down`, until tokens, a refusal or
 expiry): one path, so a caller with its own scheduler polls. Every poll carries a proof of the
 DPoP session `begin` was given. Both verification URIs must be
-HTTPS or loopback, and `user_code` printable and at most 64 bytes, since a person is shown them
+HTTPS, loopback or in `plain_http`, and `user_code` printable and at most 64 bytes, since a person is shown them
 and a hostile server's `javascript:` URI is a phishing link; no rival checks either. An
 interval is never below 1 s nor taken past the expiry.
 

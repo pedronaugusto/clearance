@@ -45,6 +45,14 @@ pub const Code = enum {
     /// `DPoP-Nonce` beside it).
     invalid_dpop_proof,
     use_dpop_nonce,
+    /// CIBA Core §13 and §11: an authentication request refused, or one the
+    /// user could not answer (`transaction_failed`).
+    expired_login_hint_token,
+    unknown_user_id,
+    missing_user_code,
+    invalid_user_code,
+    invalid_binding_message,
+    transaction_failed,
     other,
 
     pub fn parse(name: []const u8) Code {

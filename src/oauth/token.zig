@@ -9,6 +9,7 @@ const form = @import("uplink.wire").form;
 const client_auth = @import("client_auth.zig");
 const errors = @import("errors.zig");
 const exchange = @import("exchange.zig");
+const ciba = @import("ciba.zig");
 const device = @import("device.zig");
 const Scratch = @import("scratch.zig").Scratch;
 
@@ -48,6 +49,11 @@ pub const Grant = union(enum) {
     device_code: struct {
         device_code: []const u8,
     },
+    /// A user's approval asked for through the backchannel (CIBA Core
+    /// §10.1).
+    ciba: struct {
+        auth_req_id: []const u8,
+    },
     /// A grant clearance has no member for (RFC 6749 §4.5): a server's own,
     /// or an extension's. It is sent, and its answer read, as the others are.
     other: struct {
@@ -67,6 +73,7 @@ pub const Grant = union(enum) {
             .token_exchange => exchange.grant_type,
             .jwt_bearer => jwt_bearer_grant_type,
             .device_code => device.grant_type,
+            .ciba => ciba.grant_type,
             .other => |o| o.grant_type,
         };
     }
@@ -120,6 +127,7 @@ pub fn request(gpa: std.mem.Allocator, io: std.Io, client: ?client_auth.Client, 
             if (g.scope) |scope| pairs.add(&.{.{ .name = "scope", .value = scope }});
         },
         .device_code => |g| pairs.add(&.{.{ .name = "device_code", .value = g.device_code }}),
+        .ciba => |g| pairs.add(&.{.{ .name = "auth_req_id", .value = g.auth_req_id }}),
         .other => |g| pairs.add(g.parameters),
     }
     for (options.resources) |resource| pairs.add(&.{.{ .name = "resource", .value = resource }});

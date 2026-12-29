@@ -39,6 +39,13 @@ pub const ClientMetadata = struct {
     /// POSTed, and whether they must carry `sid`.
     backchannel_logout_uri: ?[]const u8 = null,
     backchannel_logout_session_required: ?bool = null,
+    /// OpenID Connect CIBA Core 1.0 §4: `poll` or `ping`; where the provider
+    /// pings, required for `ping` (`ciba.readPing`); what the client signs
+    /// its requests with; whether it sends the user's code.
+    backchannel_token_delivery_mode: ?[]const u8 = null,
+    backchannel_client_notification_endpoint: ?[]const u8 = null,
+    backchannel_authentication_request_signing_alg: ?[]const u8 = null,
+    backchannel_user_code_parameter: ?bool = null,
     /// OpenID Connect Front-Channel Logout 1.0 §2: the page the provider
     /// renders in an iframe, and whether it gets `iss` and `sid`.
     frontchannel_logout_uri: ?[]const u8 = null,

@@ -56,6 +56,12 @@ pub const AuthorizationServer = struct {
     backchannel_logout_session_supported: bool = false,
     frontchannel_logout_supported: bool = false,
     frontchannel_logout_session_supported: bool = false,
+    /// OpenID Connect CIBA Core 1.0 §4: `poll`, `ping` and `push` are the
+    /// delivery modes; `ciba` reads the first two.
+    backchannel_authentication_endpoint: ?[]const u8 = null,
+    backchannel_token_delivery_modes_supported: ?[]const []const u8 = null,
+    backchannel_authentication_request_signing_alg_values_supported: ?[]const []const u8 = null,
+    backchannel_user_code_parameter_supported: bool = false,
     /// RFC 8705 §3.3: access tokens are bound to the client's certificate.
     tls_client_certificate_bound_access_tokens: bool = false,
     /// RFC 8705 §5: where a client using mutual TLS sends instead; an
@@ -76,6 +82,7 @@ pub const AuthorizationServer = struct {
         registration_endpoint: ?[]const u8 = null,
         userinfo_endpoint: ?[]const u8 = null,
         pushed_authorization_request_endpoint: ?[]const u8 = null,
+        backchannel_authentication_endpoint: ?[]const u8 = null,
     };
 
     /// The endpoints a request goes to, by name.
@@ -87,6 +94,7 @@ pub const AuthorizationServer = struct {
         registration,
         userinfo,
         pushed_authorization_request,
+        backchannel_authentication,
 
         fn field(comptime e: Endpoint) []const u8 {
             return @tagName(e) ++ "_endpoint";
@@ -182,7 +190,7 @@ pub fn readAuthorizationServer(gpa: std.mem.Allocator, body: []const u8, issuer:
     if (!std.mem.eql(u8, m.issuer, issuer)) return error.IssuerMismatch;
     const rules: url.Rules = .{ .plain_http = options.plain_http };
     _ = rules.issuer(m.issuer) catch return error.InvalidEndpoint;
-    inline for (.{ "authorization_endpoint", "token_endpoint", "jwks_uri", "registration_endpoint", "introspection_endpoint", "device_authorization_endpoint", "revocation_endpoint", "pushed_authorization_request_endpoint", "userinfo_endpoint", "end_session_endpoint" }) |name| {
+    inline for (.{ "authorization_endpoint", "token_endpoint", "jwks_uri", "registration_endpoint", "introspection_endpoint", "device_authorization_endpoint", "revocation_endpoint", "pushed_authorization_request_endpoint", "userinfo_endpoint", "end_session_endpoint", "backchannel_authentication_endpoint" }) |name| {
         if (@field(m, name)) |text| _ = rules.endpoint(text) catch return error.InvalidEndpoint;
     }
     if (m.mtls_endpoint_aliases) |aliases| inline for (@typeInfo(AuthorizationServer.MtlsAliases).@"struct".field_names) |name| {

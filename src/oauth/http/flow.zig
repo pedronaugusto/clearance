@@ -17,6 +17,7 @@ const client_auth = @import("../client_auth.zig");
 const token = @import("../token.zig");
 const registration = @import("../registration.zig");
 const id_jag = @import("../id_jag.zig");
+const ciba = @import("../ciba.zig");
 const device = @import("../device.zig");
 const revocation = @import("../revocation.zig");
 const par = @import("../par.zig");
@@ -662,34 +663,14 @@ pub const DeviceFlow = struct {
         flow.* = undefined;
     }
 
-    pub const Poll = union(enum) {
-        tokens: TokenSet,
-        /// The person has not finished: ask again after the interval.
-        pending,
-        /// Asked too soon: the interval has grown by five seconds (RFC 8628
-        /// §3.5), ask again after it.
-        slow_down,
-        /// Refused for good: `access_denied`, `expired_token`, or another
-        /// error.
-        refused: errors.ErrorResponse,
-    };
+    pub const Poll = Polled;
 
     /// One token request with the device code. A cancel after the request has
     /// left loses the tokens it may have brought, and the device code is then
     /// spent: a new `begin` is due.
     pub fn poll(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) TokenError!Poll {
         const response = try requestToken(gpa, io, http, flow.server, flow.client, .{ .device_code = .{ .device_code = flow.authorization.device_code } }, .{ .requested_scope = flow.scope }, options.of(flow.dpop, flow.resources));
-        return switch (response) {
-            .tokens => |t| .{ .tokens = t },
-            .refused => |e| switch (e.code) {
-                .authorization_pending => .pending,
-                .slow_down => blk: {
-                    flow.authorization.interval +|= 5;
-                    break :blk .slow_down;
-                },
-                else => .{ .refused = e },
-            },
-        };
+        return Polled.of(response, &flow.authorization.interval);
     }
 
     pub const WaitError = TokenError || error{
@@ -705,16 +686,146 @@ pub const DeviceFlow = struct {
     /// request is as `poll` says.
     pub fn wait(flow: *DeviceFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) WaitError!token.Response {
         while (true) {
-            const now = std.Io.Clock.real.now(io);
-            const seconds: i64 = time.unixSeconds(now);
-            // A request after the codes expired would only be refused.
-            if (seconds +| @as(i64, flow.authorization.interval) >= flow.authorization.expires_at) return error.Expired;
-            const interval = aegis.units.Duration(.second, u32).fromRaw(flow.authorization.interval).toIoDuration();
-            const due: std.Io.Clock.Timestamp = .fromNow(io, .{ .raw = interval, .clock = .awake });
-            // A timed wait may end before its deadline by a timer tick
-            // (Windows times it on interrupt time, not on the awake clock),
-            // so the clock decides when the interval has passed.
-            while (std.Io.Clock.awake.now(io).compare(.lt, due.raw)) try due.wait(io);
+            try untilDue(io, flow.authorization.interval, flow.authorization.expires_at);
+            switch (try flow.poll(gpa, io, http, options)) {
+                .tokens => |t| return .{ .tokens = t },
+                .refused => |e| return .{ .refused = e },
+                .pending, .slow_down => {},
+            }
+        }
+    }
+};
+
+/// A token request made while someone has yet to approve (RFC 8628 §3.5,
+/// CIBA Core §11), answered.
+pub const Polled = union(enum) {
+    tokens: TokenSet,
+    /// The person has not finished: ask again after the interval.
+    pending,
+    /// Asked too soon: the interval has grown by five seconds, ask again
+    /// after it.
+    slow_down,
+    /// Refused for good: `access_denied`, `expired_token`, or another
+    /// error.
+    refused: errors.ErrorResponse,
+
+    /// What `response` says to a poller waiting `interval` seconds.
+    fn of(response: token.Response, interval: *u32) Polled {
+        return switch (response) {
+            .tokens => |t| .{ .tokens = t },
+            .refused => |e| switch (e.code) {
+                .authorization_pending => .pending,
+                .slow_down => blk: {
+                    interval.* +|= 5;
+                    break :blk .slow_down;
+                },
+                else => .{ .refused = e },
+            },
+        };
+    }
+};
+
+/// Sleeps `interval` seconds on the awake clock, for a poll that is due
+/// before `expires_at`: a request after it would only be refused.
+fn untilDue(io: std.Io, interval: u32, expires_at: i64) error{ Expired, Canceled }!void {
+    const seconds: i64 = time.unixSeconds(std.Io.Clock.real.now(io));
+    if (seconds +| @as(i64, interval) >= expires_at) return error.Expired;
+    const span = aegis.units.Duration(.second, u32).fromRaw(interval).toIoDuration();
+    const due: std.Io.Clock.Timestamp = .fromNow(io, .{ .raw = span, .clock = .awake });
+    // A timed wait may end before its deadline by a timer tick (Windows
+    // times it on interrupt time, not on the awake clock), so the clock
+    // decides when the interval has passed.
+    while (std.Io.Clock.awake.now(io).compare(.lt, due.raw)) try due.wait(io);
+}
+
+/// Client-Initiated Backchannel Authentication (CIBA Core 1.0): `begin`
+/// asks the server to have the user approve on their own device, `poll`
+/// makes one token request, and `wait` polls at the server's interval until
+/// the user has answered. A client in ping mode calls `poll` when the ping
+/// comes (`ciba.readPing`, held to `authorization.auth_req_id`) in place of
+/// `wait`. The answer has an ID token, which `clearance.id_token.verify`
+/// checks. The flow keeps the server and the client that asked, and the DPoP
+/// key the tokens are bound to.
+pub const BackchannelFlow = struct {
+    authorization: ciba.Authorization,
+    /// Borrowed until the flow's last call, as `client`'s strings are.
+    server: *const Server,
+    client: Client,
+    /// Borrowed: every token request carries a proof of its key.
+    dpop: ?*dpop.Session,
+    /// The scope asked: the granted one when the answer names none.
+    /// Borrowed from `begin`'s request.
+    scope: []const u8,
+
+    pub const Begun = union(enum) {
+        flow: BackchannelFlow,
+        refused: errors.ErrorResponse,
+    };
+
+    pub const BeginError = fetch.Error || ciba.RequestError || ciba.ReadError || error{
+        /// The metadata names no backchannel authentication endpoint.
+        NoBackchannelEndpoint,
+    };
+
+    pub const BeginOptions = struct {
+        /// The client's DPoP session: every token request carries a proof of
+        /// its key, and the tokens come back bound to it (RFC 9449 §5). Null
+        /// asks for bearer tokens.
+        dpop: ?*dpop.Session = null,
+        /// The authentication request: its `extra` follows the request's own.
+        exchange: ExchangeOptions = .{},
+    };
+
+    /// Asks `server` to have the user of `request.hint` approve, for
+    /// `client`, which must have credentials: the specification has no
+    /// public clients (§7.1). `server`, `client`'s strings, `request.scope`
+    /// and the session are borrowed until the flow's last call.
+    pub fn begin(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, server: *const Server, client: Client, request: ciba.Request, options: BeginOptions) BeginError!Begun {
+        const endpoint = server.endpoint(.backchannel_authentication, client.mutualTls()) orelse return error.NoBackchannelEndpoint;
+        const exchange = options.exchange;
+        var ask = request;
+        const extra = try std.mem.concat(gpa, form.Pair, &.{ request.extra, exchange.extra });
+        defer gpa.free(extra);
+        ask.extra = extra;
+        const now = std.Io.Clock.real.now(io);
+        var form_request = try ciba.request(gpa, io, client, ask, .{ .issuer = server.issuer, .now = now });
+        defer form_request.deinit();
+        var answer = try fetch.postForm(gpa, io, http, endpoint, &form_request, null, exchange.max_bytes, exchange.fetch);
+        defer answer.deinit();
+        return switch (try ciba.readAuthorization(gpa, answer.status, answer.body.expose(), .{ .now = now, .max_bytes = exchange.max_bytes })) {
+            .authorization => |a| .{ .flow = .{ .authorization = a, .server = server, .client = client, .dpop = options.dpop, .scope = request.scope } },
+            .refused => |e| .{ .refused = e },
+        };
+    }
+
+    pub fn deinit(flow: *BackchannelFlow) void {
+        flow.authorization.deinit();
+        flow.* = undefined;
+    }
+
+    pub const Poll = Polled;
+
+    /// One token request. A cancel after the request has left loses the
+    /// tokens it may have brought, and the approval is then spent: a new
+    /// `begin` is due.
+    pub fn poll(flow: *BackchannelFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) TokenError!Poll {
+        const response = try requestToken(gpa, io, http, flow.server, flow.client, .{ .ciba = .{ .auth_req_id = flow.authorization.auth_req_id } }, .{ .requested_scope = flow.scope }, options.of(flow.dpop, &.{}));
+        return Polled.of(response, &flow.authorization.interval);
+    }
+
+    pub const WaitError = TokenError || error{
+        /// The request expired before the user answered: begin again.
+        Expired,
+        Canceled,
+    };
+
+    /// Polls at the interval until the user has answered: the tokens, or the
+    /// server's refusal. At least the interval passes on the awake clock
+    /// before each request (§7.3). Canceling the task ends a wait at once; a
+    /// cancel during a request is as `poll` says.
+    pub fn wait(flow: *BackchannelFlow, gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, options: ExchangeOptions) WaitError!token.Response {
+        while (true) {
+            try untilDue(io, flow.authorization.interval, flow.authorization.expires_at);
             switch (try flow.poll(gpa, io, http, options)) {
                 .tokens => |t| return .{ .tokens = t },
                 .refused => |e| return .{ .refused = e },

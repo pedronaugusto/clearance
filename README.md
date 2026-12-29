@@ -13,8 +13,9 @@ clearance is JWT and JOSE (JWS, JWE, JWK) and OAuth 2.1 for Zig. Two modules:
 - `clearance.oauth`: OAuth 2.1 clients on
   [uplink](https://github.com/pedronaugusto/uplink): discovery, the
   authorization code flow with PKCE, refresh, client credentials, device
-  authorization (RFC 8628), token revocation (RFC 7009), DPoP-bound tokens
-  (RFC 9449), MCP's
+  authorization (RFC 8628), a user asked on their own device (CIBA), token
+  revocation (RFC 7009), DPoP-bound tokens (RFC 9449), a client that puts a
+  resource's token on each request and renews it, MCP's
   enterprise-managed authorization (an identity provider's ID-JAG redeemed
   for an access token), a workload's JWT as the grant, registration, key sets
   kept from a `jwks_uri`, introspection, a token store;
@@ -164,6 +165,17 @@ Without a sign-in: `oauth.requestIdJag` exchanges the
 user's token at an enterprise's identity provider for an ID-JAG, and
 `oauth.redeemIdJag` redeems it with the authorization server it names;
 `oauth.jwtBearer` presents a workload's identity token as the grant.
+`oauth.BackchannelFlow` has a known user approve on their own device (CIBA):
+`begin` with one hint of who they are, then `wait`, or `poll` when the server's
+ping comes. `oauth.readRegistration`, `updateRegistration` and
+`deleteRegistration` manage a client that registered itself.
+
+A server that takes tokens of several issuers lists each with its own keys,
+algorithms and audiences: `jwt.issuerIn(token, &issuers, &scratch)` returns the
+one the token names, or refuses it, and the token is then verified with that
+issuer's keys alone. `oauth.bearer.Verifier.issuers` does the same for a
+resource server, whose `verifyClaims` also reads the token's claims into a type
+of the caller's, once every check has passed.
 
 ## Design
 
@@ -221,7 +233,8 @@ In this release: JWS in the compact and JSON serializations with HS256/384/512, 
 PS256/384/512, ES256, ES384, ES512, EdDSA (Ed25519, under both its names) and
 ML-DSA-44/65/87 (RFC 9964); JWK and JWK sets (RSA, EC P-256, P-384 and P-521,
 OKP Ed25519, AKP ML-DSA, oct), and private JWKs read for signing (RSA with its
-CRT members, EC P-256, P-384 and P-521, Ed25519, ML-DSA by its seed); thumbprints (RFC
+CRT members, EC P-256, P-384 and P-521, Ed25519, ML-DSA by its seed); keys read
+from PEM, DER and certificates, made, and published as JWKs; thumbprints (RFC
 7638) and their URIs (RFC 9278); JWT claims and explicit typing; ID tokens
 (OpenID Connect Core 3.1.3.7, `at_hash`) and RFC 9068 access tokens. OAuth 2.1
 flows on uplink: discovery (RFC 8414, OpenID Connect, RFC 9728), the
@@ -237,7 +250,10 @@ revocation (RFC 7009), and DPoP (RFC 9449): proofs written and verified,
 tokens bound to the client's key, the servers' nonces kept, a replay set for
 a resource server's proofs, pushed authorization requests (RFC 9126), OpenID Connect's UserInfo with the
 subject held to the ID token's, and OpenID Connect logout (RP-initiated,
-back-channel logout tokens verified once, front-channel), mutual-TLS client
+back-channel logout tokens verified once, front-channel), an answer by form
+post or signed (JARM), a grant of any type, a registration read, changed and
+deleted (RFC 7592), OpenID Connect CIBA polled and pinged, step-up
+authentication (RFC 9470), mutual-TLS client
 authentication and certificate-bound tokens (RFC 8705: `tls_client_auth`,
 `self_signed_tls_client_auth`, the server's `mtls_endpoint_aliases`, a
 resource server's check of `x5t#S256`), and JWT-secured authorization requests
@@ -254,11 +270,13 @@ refresh, client credentials, token exchange (RFC 8693) and JWT-bearer
 grants, client authentication (none, `client_secret_basic`,
 `client_secret_post`, `private_key_jwt` with the key in memory or an external
 signer, `client_secret_jwt`, `tls_client_auth`, `self_signed_tls_client_auth`), RFC 7591
-registration, client ID metadata documents, RFC 7662 introspection, RFC 6750
+registration, client ID metadata documents, RFC 7662 introspection and its signed
+answer (RFC 9701), RFC 6750
 challenges with `resource_metadata`.
 
 Not built, by decision: an authorization server; ES256K and Ed448; rich
-authorization requests (RFC 9396), JARM and CIBA; JWE's RSA1_5 and `zip`,
+authorization requests (RFC 9396), encrypted JARM answers and tokens pushed
+by CIBA; JWE's RSA1_5 and `zip`,
 and its 192-bit AES algorithms (A192KW, A192GCMKW, A192GCM, A192CBC-HS384:
 std has no AES-192, and nothing needs it).
 

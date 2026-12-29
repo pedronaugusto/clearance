@@ -9,11 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - `oauth.FreshOptions.unsaved` is gone, and `oauth.FreshOptions` has the new fields `wait` and `refused`. A renewed set the store fails to save stays with the `oauth.Refresher`, which saves it at the next `fresh` of its key. Migration: drop the field; call `fresh` again once the store works.
-- `oauth.token.Grant` (and its tag) has the new member `other`. Migration: a `switch` over it takes another prong.
+- `oauth.token.Grant` (and its tag) has the new members `other` and `ciba`. Migration: a `switch` over it takes two more prongs.
 - `oauth.AuthorizationFlow` has the new fields `response_mode`, `max_age` and `begun`, which `begin` and `push` fill. Migration: none, unless a program builds the struct itself.
 - `oauth.AuthorizationFlow.FinishError` has the new error `SignedAnswerAsked`, for a request whose `response_mode` asked for a signed answer. Migration: an exhaustive `switch` takes another prong.
 - `oauth.Introspector.Error`, what `oauth.Introspector.introspect` fails with, has the errors of a signed answer and of the key set it is verified with. Migration: an exhaustive `switch` takes an `else`.
 - `oauth.authorize.writePushedUrl` takes the origins its endpoint may be at over plain HTTP as its last argument. Migration: `&.{}`.
+- `oauth.errors.Code` has CIBA's six new members: `expired_login_hint_token`, `unknown_user_id`, `missing_user_code`, `invalid_user_code`, `invalid_binding_message` and `transaction_failed`, which were `other`. Migration: an exhaustive `switch` takes them.
+- `oauth.metadata.AuthorizationServer.Endpoint` has the new member `backchannel_authentication`. Migration: an exhaustive `switch` takes it.
 
 ### Added
 
@@ -34,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Step-up (RFC 9470). A resource server asks `oauth.bearer.Verifier.authenticated` how the user signed in and when, from the token's `acr` and `auth_time` (`oauth.bearer.Principal`, `oauth.introspection.Introspection`), and answers `insufficient_user_authentication` with `acr_values` and `max_age`, which `oauth.challenge.Bearer` has. A client puts them into `oauth.AuthorizationFlow.Begin` (`oauth.authorize.Request`), and with a `max_age` the ID token's `auth_time` is required and held to it.
 - Plain HTTP to a named server, for one on a trusted network whose TLS ends elsewhere: `plain_http`, a list of whole origins (`http://sso.internal:8080`), in `oauth.fetch.Options` and so in every call's `fetch`, and in `oauth.AuthorizationFlow.Begin`, `oauth.authorize.Request`, `oauth.logout.Request`, `oauth.id_jag.Request`, `oauth.dpop.Session`, `oauth.metadata.Options` and `oauth.device.ReadOptions`. `oauth.url.Rules` holds a URL to it. The default is none, and an endpoint on any other origin is refused as before.
 - A registration is read, changed and deleted by its client (RFC 7592): `oauth.readRegistration`, `oauth.updateRegistration` and `oauth.deleteRegistration`, for what `oauth.registration.Registration.managed` gives. A change sends the whole registration, which `Registration.metadata` reads back, and a new secret or token in an answer takes the old one's place. `oauth.registration` has the messages alone: `writeUpdate`, `readManaged`, `readDeletion`.
+- CIBA (OpenID Connect Client-Initiated Backchannel Authentication 1.0): `oauth.BackchannelFlow` asks a server to have a user approve on their own device, then polls (`poll`, `wait`) at the server's interval, five seconds more on each `slow_down`. `oauth.ciba` has the messages: the request, its one hint a union, signed when the client registered that; its answer; and `readPing`, the notification of a client in ping mode, whose bearer value is compared in constant time. Pushed tokens are not read. The metadata and registration have CIBA's members.
 
 ### Changed
 

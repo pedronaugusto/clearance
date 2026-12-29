@@ -100,6 +100,45 @@ test "any bytes are read as a device authorization, the server's error, or refus
     try shake.check(std.testing.allocator, {}, anyDeviceAuthorization, .{ .cases = 1000 });
 }
 
+/// Any bytes as a backchannel authentication answer, under any status, and
+/// as a ping: an id of the characters CIBA Core §7.3 allows with an interval
+/// of at least a second, the server's error, or refused.
+fn anyBackchannel(_: void, c: *shake.Case) !void {
+    var buffer: [512]u8 = undefined;
+    const input = shake.gen.mutated(c.source, &buffer, &.{
+        "{\"auth_req_id\":\"1c266114-a1be-4252-8ad1-04986c5b9ac1\",\"expires_in\":120,\"interval\":2}",
+        "{\"error\":\"unknown_user_id\"}",
+    });
+    const status: u16 = if (shake.gen.boolean(c.source)) 200 else 400;
+    var arena: std.heap.ArenaAllocator = .init(c.gpa);
+    defer arena.deinit();
+    if (oauth.ciba.readPing(arena.allocator(), "Bearer t", input, .{})) |ping| {
+        try requestId(ping.auth_req_id);
+        if (ping.answers(ping.auth_req_id, "u")) return error.WrongToken;
+    } else |err| switch (err) {
+        error.InvalidPing, error.TooLarge => {},
+        error.OutOfMemory => return error.OutOfMemory,
+    }
+    var response = oauth.ciba.readAuthorization(c.gpa, status, input, .{ .now = .{ .nanoseconds = 0 } }) catch return;
+    switch (response) {
+        .authorization => |*a| {
+            defer a.deinit();
+            try requestId(a.auth_req_id);
+            if (a.interval < 1 or a.expires_at < 1) return error.BadTimes;
+        },
+        .refused => |e| if (e.name.len == 0) return error.EmptyError,
+    }
+}
+
+fn requestId(id: []const u8) !void {
+    if (id.len == 0) return error.BadRequestId;
+    for (id) |b| if (!std.ascii.isAlphanumeric(b) and b != '.' and b != '-' and b != '_') return error.BadRequestId;
+}
+
+test "any bytes are read as a backchannel answer and a ping, or refused" {
+    try shake.check(std.testing.allocator, {}, anyBackchannel, .{ .cases = 1000 });
+}
+
 /// Any bytes as a revocation answer under any status: a 2xx is always the
 /// token revoked, anything else the server's error or refused.
 fn anyRevocation(_: void, c: *shake.Case) !void {

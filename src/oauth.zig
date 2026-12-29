@@ -34,6 +34,9 @@ pub const exchange = @import("oauth/exchange.zig");
 pub const id_jag = @import("oauth/id_jag.zig");
 /// Device authorization (RFC 8628): a device's codes asked for and read.
 pub const device = @import("oauth/device.zig");
+/// Client-Initiated Backchannel Authentication (CIBA): the request, its
+/// answer and the ping.
+pub const ciba = @import("oauth/ciba.zig");
 /// Token revocation (RFC 7009).
 pub const revocation = @import("oauth/revocation.zig");
 /// DPoP for a client (RFC 9449): the key its proofs are signed with and its
@@ -49,7 +52,8 @@ pub const userinfo = @import("oauth/userinfo.zig");
 /// OpenID Connect logout: the RP-initiated URL, the back-channel and
 /// front-channel requests read (logout tokens are `clearance.logout`'s).
 pub const logout = @import("oauth/logout.zig");
-/// Dynamic client registration (RFC 7591) and client ID metadata documents.
+/// Dynamic client registration (RFC 7591), the registration managed (RFC
+/// 7592), and client ID metadata documents.
 pub const registration = @import("oauth/registration.zig");
 /// Token introspection (RFC 7662).
 pub const introspection = @import("oauth/introspection.zig");
@@ -84,6 +88,10 @@ pub const DiscoverError = http_discovery.Error;
 pub const AuthorizationFlow = http_flow.AuthorizationFlow;
 /// Device authorization (RFC 8628): the codes asked for, then polled.
 pub const DeviceFlow = http_flow.DeviceFlow;
+/// CIBA: a user asked to approve on their own device, polled or pinged.
+pub const BackchannelFlow = http_flow.BackchannelFlow;
+/// What one poll of either flow was answered.
+pub const Polled = http_flow.Polled;
 /// A grant asked of the token endpoint.
 pub const requestToken = http_flow.requestToken;
 /// New tokens for a set's refresh token.
