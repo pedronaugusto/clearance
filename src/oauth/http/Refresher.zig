@@ -138,12 +138,12 @@ const Renewal = struct {
     end: ?End = null,
 
     const End = union(enum) {
-        /// The answer is in the store: a set, or none.
+        /// What came of the refresh token is in the store: a set, or none.
         settled,
         failed: FreshError,
-        /// Its task was canceled before it sent the refresh token: the turn
-        /// is another's.
-        canceled,
+        /// Its task sent nothing, canceled before it did or finding the set
+        /// good enough for itself: the turn is another's.
+        passed,
     };
 };
 
@@ -208,17 +208,17 @@ pub fn fresh(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, s
         switch (try r.join(io, key, wait)) {
             .renew => |renewal| {
                 const result = r.renew(io, http, key, server, client, options);
-                r.finish(io, key, renewal, if (result) |_| .settled else |err| switch (err) {
-                    error.Canceled => .canceled,
+                r.finish(io, key, renewal, if (result) |given| given.end else |err| switch (err) {
+                    error.Canceled => .passed,
                     else => .{ .failed = err },
                 });
-                return result;
+                return (try result).set;
             },
             .settled => {
                 margin = .zero;
                 refused = null;
             },
-            .canceled => {},
+            .passed => {},
         }
     }
 }
@@ -249,8 +249,8 @@ const Turn = union(enum) {
     renew: *Renewal,
     /// Another did.
     settled,
-    /// Another began to and was canceled before it sent the refresh token.
-    canceled,
+    /// Another had it and sent nothing.
+    passed,
 };
 
 /// Takes the turn to renew `key`, or waits for the task that has it until
@@ -277,7 +277,7 @@ fn join(r: *Refresher, io: std.Io, key: []const u8, wait: std.Io.Timeout) FreshE
     switch (renewal.end.?) {
         .settled => return .settled,
         .failed => |err| return err,
-        .canceled => return .canceled,
+        .passed => return .passed,
     }
 }
 
@@ -298,12 +298,17 @@ fn leave(r: *Refresher, renewal: *Renewal) void {
     if (renewal.tasks == 0) r.gpa.destroy(renewal);
 }
 
+/// What the task whose turn it was has, and how its turn ended.
+const Renewed = struct { set: ?TokenSet, end: Renewal.End };
+
 /// `fresh` for the one task whose turn it is. The store is read first: the
-/// task before may have renewed the set since this one read it.
-fn renew(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, options: FreshOptions) FreshError!?TokenSet {
+/// task before may have renewed the set since this one read it. A set that
+/// was good already is this task's answer alone: one that waits may have been
+/// refused its access token.
+fn renew(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, server: *const Server, client: Client, options: FreshOptions) FreshError!Renewed {
     while (true) {
         var set = switch (try r.look(io, key, client, r.options.margin, options.refused)) {
-            .answer => |answer| return answer,
+            .answer => |answer| return .{ .set = answer, .end = .passed },
             .due => |due| due,
         };
         defer set.deinit();
@@ -320,7 +325,7 @@ fn renew(r: *Refresher, io: std.Io, http: *uplink.Client, key: []const u8, serve
             }
         }
         switch (try r.spend(io, http, key, server, client, &set, options)) {
-            .answer => |answer| return answer,
+            .answer => |answer| return .{ .set = answer, .end = .settled },
             .superseded => {},
         }
     }

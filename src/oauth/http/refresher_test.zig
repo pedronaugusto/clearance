@@ -449,8 +449,9 @@ test "a task waits for another's renewal as long as it said, and the renewal goe
     var refreshing = io.concurrent(Answer.ask, .{ &first, &refresher, io, &http, &e.metadata }) catch return error.SkipZigTest;
     defer refreshing.cancel(io); // awaited below, unless the test ended before
     try e.asked.wait(io);
-    // The second task's time, which only this test moves.
-    var clock: shakedown.Clock = .init(io, .{});
+    // The second task's time, which only this test moves. It begins at the
+    // server's: the set is about to expire for both tasks.
+    var clock: shakedown.Clock = .init(io, .{ .real = Io.Clock.real.now(io) });
     var waiting = io.concurrent(Answer.ask, .{ &second, &refresher, clock.io(), &http, &e.metadata }) catch return error.SkipZigTest;
     defer waiting.cancel(io); // awaited below, unless the test ended before
     try clock.awaitArmed(1, .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } });
@@ -461,6 +462,75 @@ test "a task waits for another's renewal as long as it said, and the renewal goe
     refreshing.await(io);
     try expect.equal(@as(?oauth.FreshError, null), first.failure);
     try testing.expectEqualStrings("at-1", first.set.?.access_token);
+    try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
+}
+
+/// A store whose second read, the one a task makes with the turn to renew,
+/// is held back until `go`.
+const Held = struct {
+    store: oauth.TokenStore = .{ .loadFn = load, .saveFn = save, .forgetFn = forget },
+    memory: *oauth.store.Memory,
+    reads: std.atomic.Value(u32) = .init(0),
+    /// Set when the second read has begun.
+    reading: Io.Event = .unset,
+    go: Io.Event = .unset,
+
+    fn load(s: *oauth.TokenStore, gpa: std.mem.Allocator, io: Io, under: []const u8) oauth.store.LoadError!?oauth.TokenSet {
+        const h: *Held = @fieldParentPtr("store", s);
+        if (h.reads.fetchAdd(1, .monotonic) == 1) {
+            h.reading.set(io);
+            try h.go.wait(io);
+        }
+        return h.memory.store.load(gpa, io, under);
+    }
+
+    fn save(s: *oauth.TokenStore, io: Io, under: []const u8, set: *const oauth.TokenSet) oauth.store.SaveError!void {
+        const h: *Held = @fieldParentPtr("store", s);
+        return h.memory.store.save(io, under, set);
+    }
+
+    fn forget(s: *oauth.TokenStore, io: Io, under: []const u8) Io.Cancelable!void {
+        const h: *Held = @fieldParentPtr("store", s);
+        return h.memory.store.forget(io, under);
+    }
+};
+
+test "a task refused a token renews it, though the one it waited for found the same token good" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var e: Endpoint = undefined;
+    try e.start(io);
+    defer e.stop(io);
+    e.go.set(io);
+    var http: uplink.Client = .init(gpa, .{});
+    defer http.deinit(io);
+    var memory: oauth.store.Memory = .init(gpa);
+    defer memory.deinit();
+    try keep(&memory.store, io, 10, "app");
+    var held: Held = .{ .memory = &memory };
+    var refresher: oauth.Refresher = .init(gpa, &held.store, .{});
+    defer refresher.deinit();
+
+    var first: Answer = .{};
+    defer first.deinit();
+    var second: Answer = .{ .options = .{ .refused = "at-0" } };
+    defer second.deinit();
+    var refreshing = io.concurrent(Answer.ask, .{ &first, &refresher, io, &http, &e.metadata }) catch return error.SkipZigTest;
+    defer refreshing.cancel(io); // awaited below, unless the test ended before
+    try held.reading.wait(io);
+    // The same token, now good for an hour: the first task has nothing to do.
+    try keep(&memory.store, io, 3600, "app");
+    var waited: Waited = .init(io, .{});
+    var waiting = io.concurrent(Answer.ask, .{ &second, &refresher, waited.io(), &http, &e.metadata }) catch return error.SkipZigTest;
+    defer waiting.cancel(io); // awaited below, unless the test ended before
+    try waited.state.waiting.wait(io);
+    held.go.set(io);
+    refreshing.await(io);
+    waiting.await(io);
+    for ([_]*const Answer{ &first, &second }, [_][]const u8{ "at-0", "at-1" }) |answer, given| {
+        try expect.equal(@as(?oauth.FreshError, null), answer.failure);
+        try testing.expectEqualStrings(given, answer.set.?.access_token);
+    }
     try expect.equal(@as(u32, 1), e.requests.load(.monotonic));
 }
 
