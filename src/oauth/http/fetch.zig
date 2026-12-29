@@ -238,8 +238,9 @@ fn sendSecret(gpa: std.mem.Allocator, io: std.Io, http: *uplink.Client, method: 
         .body = if (body) |bytes| .{ .bytes = bytes } else .none,
         .redirects = .none,
         // The answer to a registration's read or change may hold a token that
-        // ended the one sent, so these are not sent again as their methods
-        // would let them be. A POST is by the client's own rule.
+        // ended the one sent, so these are not retried as their methods would
+        // let them be. (The client still sends one again when the kept
+        // connection it took was dead.) A POST is by the client's own rule.
         .retries = if (method.eql(.post)) null else uplink.Retries.none,
         .timeout = options.timeout,
         .diagnostics = options.diagnostics,
