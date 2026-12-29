@@ -88,10 +88,11 @@ pub fn read(query: []const u8, keys: []const clearance.Key, expected: Expected, 
 
 const testing = std.testing;
 const expect = @import("shakedown").expect;
+const aegis = @import("aegis");
 
 const test_secret: [32]u8 = @splat(0x33);
 const test_keys = [_]clearance.Key{clearance.Key.hmac(&test_secret)};
-const test_now: std.Io.Timestamp = .{ .nanoseconds = 1_311_281_000 * std.time.ns_per_s };
+const test_now: std.Io.Timestamp = aegis.units.Instant(.real, .second, i64).fromRaw(1_311_281_000).toTimestamp();
 const test_expected: Expected = .{ .state = "S8NJ7uqk5fY4EjNvP_G_FtyJu6pUsvH9jsYni9dMAJw", .issuer = "https://accounts.example.com", .client_id = "s6BhdRkqt3", .algorithms = &.{.hs256} };
 
 /// `response=` and a JWT of `claims`.

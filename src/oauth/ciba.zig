@@ -313,7 +313,7 @@ fn bearerOf(value: []const u8) ?[]const u8 {
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 
-const test_context: client_auth.Context = .{ .issuer = "https://server.example.com", .now = .{ .nanoseconds = 1_700_000_000 * std.time.ns_per_s } };
+const test_context: client_auth.Context = .{ .issuer = "https://server.example.com", .now = aegis.units.Instant(.real, .second, i64).fromRaw(1_700_000_000).toTimestamp() };
 
 test "the request names one user and carries what was asked" {
     var r = try request(testing.allocator, testing.io, .{ .id = "s6BhdRkqt3" }, .{
