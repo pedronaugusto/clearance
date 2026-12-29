@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
 ### Breaking
 
 - `oauth.Refresher.FreshOptions.unsaved` (`oauth.FreshOptions.unsaved`) is gone, and `oauth.FreshOptions` has the new fields `wait` and `refused`. A renewed set the store fails to save stays with the `oauth.Refresher`, which saves it at the next `fresh` of its key. Migration: drop the field; call `fresh` again once the store works.
@@ -44,6 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `access_token.verify`, `id_token.verify` and `id_token.verifyNested` read the caller's claims after every check of the profile, where they read them after the JWT's own checks: a token refused for its binding, its client or its `nonce` says so, whatever the caller's type.
 - `oauth.userinfo` with a DPoP-bound token does not use the HTTP client's `Retries`: a proof is good for one request.
+- Pins aegis 0.7.0, cloak 0.27.0, uplink 0.16.0 and strand 0.19.0.
 
 ### Fixed
 
@@ -346,7 +349,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jwt`: claims read by type before value (a registered claim of the wrong JSON type refuses the token), `exp` required unless the validation says otherwise, `nbf`, `iat` and `max_age` with a bounded leeway, `iss`, `sub` and `aud` (a token with an audience refused by a verifier that names none), explicit typing (`at+jwt`, `dpop+jwt`), custom claims decoded into the caller's type; `sign`.
 - Tests: RFC 7520, 7638 and 8037 examples; Wycheproof's `json_web_signature`, `json_web_key` and `json_web_crypto` files (465 of 475 cases as the files say, 10 diverging by decision, each named in the harness); properties over tokens, key sets and claims, fuzzed in the release tier.
 
-[Unreleased]: https://github.com/pedronaugusto/clearance/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/pedronaugusto/clearance/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/pedronaugusto/clearance/compare/v0.8.0...v0.9.0
 [0.4.1]: https://github.com/pedronaugusto/clearance/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/pedronaugusto/clearance/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pedronaugusto/clearance/compare/v0.2.3...v0.3.0
