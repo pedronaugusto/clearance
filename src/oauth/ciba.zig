@@ -347,8 +347,8 @@ test "a request the specification does not allow is refused before it is sent" {
     try expect.failure(error.OutOfMemory, request(testing.failing_allocator, testing.io, .{ .id = "c" }, .{ .hint = hint }, test_context));
 }
 
-/// RFC 7515 A.3's P-256 key.
-const es256_private = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\",\"d\":\"jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI\"}";
+/// RFC 7515 A.3's P-256 key, with a name.
+const es256_private = "{\"kid\":\"k1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\",\"d\":\"jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI\"}";
 
 test "a signed request is one JWT with every parameter, and nothing beside it" {
     const gpa = testing.allocator;

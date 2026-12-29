@@ -235,7 +235,9 @@ or decrypt with, and binds it to that one; its `kid` is its thumbprint (RFC 7638
 names one, so two processes that publish the same key agree on it. `jwk.writeKey` and
 `jwk.writeSet` write public keys with `kid`, `alg` and `use`; they take a `Key`, which holds no
 private number. The private half leaves through cloak's PKCS#8 (`PrivateKey.key`), under a passphrase
-or in a secret's type, and comes back through `encoded.privateKey`.
+or in a secret's type, and comes back through `encoded.privateKey`; or as a private JWK
+(`PrivateKey.json`), for a program that takes no other form, in a secret's type too, its numbers encoded
+where they stay.
 
 **Several issuers.** `jwt.issuerIn` reads a token's `iss` before any signature and returns the
 caller's own entry of that name: keys, algorithms, audiences. The token has said which entry to try

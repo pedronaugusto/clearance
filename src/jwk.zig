@@ -505,7 +505,7 @@ pub const PrivateKey = struct {
     /// `io`'s secure randomness. `public` is what a verifier or a sender is
     /// given (`writeKey`, `writeSet`); `key` is what is kept, and written to be
     /// read again by `cloak.PrivateKey.encryptedPkcs8` or `pkcs8` and
-    /// `encoded.privateKey`.
+    /// `encoded.privateKey`, or by `json` and `parse`.
     pub fn generate(gpa: std.mem.Allocator, io: std.Io, new: New) GenerateError!PrivateKey {
         const kind, var about: About = try new.kind();
         about.kid = new.kid;
@@ -518,12 +518,41 @@ pub const PrivateKey = struct {
         };
     }
 
+    /// The key as a private JWK, what `parse` reads: `writeKey`'s members and
+    /// the private ones after them, in a secret's type the caller releases
+    /// (`deinit(gpa)`). For a program that takes keys in no other form; to
+    /// keep one, `cloak.PrivateKey.encryptedPkcs8` puts it under a passphrase.
+    pub fn json(private: *const PrivateKey, gpa: std.mem.Allocator) JsonError!aegis.SecretBytes {
+        var numbers = try private.key.components(gpa);
+        defer numbers.deinit(gpa);
+        var document: aegis.SecretBytes = try .init(gpa, 512);
+        errdefer document.deinit(gpa);
+        var into: aegis.SecretBytes.Writer = .init(&document, gpa);
+        writePrivate(&into.interface, private.public, numbers.numbers) catch |err| return switch (err) {
+            // What the writer lacks is memory: it writes nowhere else.
+            error.WriteFailed => error.OutOfMemory,
+            error.InvalidKid => error.InvalidKid,
+            // unreachable: a private key's public half is no secret
+            error.NotPublic => unreachable,
+        };
+        return document;
+    }
+
     pub fn deinit(private: *PrivateKey) void {
         private.key.deinit();
         private.arena.deinit();
         private.* = undefined;
     }
 };
+
+/// Why no private JWK was written.
+pub const JsonError = error{
+    /// An ML-DSA key read in its expanded form: a JWK holds the seed (RFC 9964
+    /// §4), which that form does not give.
+    UnsupportedKey,
+    /// The `kid` is not UTF-8, which JSON cannot hold.
+    InvalidKid,
+} || std.mem.Allocator.Error;
 
 /// The key `PrivateKey.generate` makes.
 pub const New = struct {
@@ -889,6 +918,43 @@ fn writable(key: Key) error{ NotPublic, InvalidKid }!void {
 }
 
 fn writeDescribed(w: *std.Io.Writer, key: Key) WriteError!void {
+    try writeMembers(w, key);
+    try w.writeByte('}');
+}
+
+/// A private JWK (RFC 7518 §6.2.2, §6.3.2, RFC 8037 §2, RFC 9964 §4) and a
+/// flush: `w` is a secret's own writer, and the numbers are encoded in it.
+fn writePrivate(w: *std.Io.Writer, public: Key, numbers: cloak.PrivateKey.Components) WriteError!void {
+    try writable(public);
+    try writeMembers(w, public);
+    switch (numbers) {
+        .ec => |ec| try writeSecret(w, "d", ec.d),
+        .ed25519 => |ed| try writeSecret(w, "d", ed.seed),
+        .x25519 => |x| try writeSecret(w, "d", x.d),
+        .mldsa => |m| try writeSecret(w, "priv", m.seed),
+        .rsa => |rsa| {
+            try writeSecret(w, "d", rsa.d);
+            try writeSecret(w, "p", rsa.p);
+            try writeSecret(w, "q", rsa.q);
+            try writeSecret(w, "dp", rsa.dp);
+            try writeSecret(w, "dq", rsa.dq);
+            try writeSecret(w, "qi", rsa.qi);
+        },
+    }
+    try w.writeByte('}');
+    try w.flush();
+}
+
+/// One private member, encoded where it stays: no copy of it is left in a
+/// frame.
+fn writeSecret(w: *std.Io.Writer, name: []const u8, bytes: []const u8) std.Io.Writer.Error!void {
+    try w.print(",\"{s}\":\"", .{name});
+    _ = base64url.encodeInto(try w.writableSlice(base64url.encodedLength(bytes.len)), bytes);
+    try w.writeByte('"');
+}
+
+/// The opening brace and the members `writeKey` writes: the caller closes it.
+fn writeMembers(w: *std.Io.Writer, key: Key) WriteError!void {
     try writeRequired(WriterSink{ .w = w }, key);
     if (key.kid) |kid| {
         try w.writeAll(",\"kid\":");
@@ -905,7 +971,6 @@ fn writeDescribed(w: *std.Io.Writer, key: Key) WriteError!void {
     // An AKP key's `alg` is one of its required members.
     const alg: ?[]const u8 = if (key.material == .akp) null else if (key.alg) |a| a.name() else if (key.management) |m| m.name() else null;
     if (alg) |name| try w.print(",\"alg\":\"{s}\"", .{name});
-    try w.writeByte('}');
 }
 
 pub const PublicError = error{

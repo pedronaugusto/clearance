@@ -233,6 +233,57 @@ fn readForSigning(document: []const u8) !void {
     _ = try jwk.readPublic(arena.allocator(), document, .signatures, 2048);
 }
 
+test "a private key written as a JWK is the same key read again" {
+    const io = std.testing.io;
+    const Case = struct { algorithm: jwk.New.For, curve: jwk.New.AgreementCurve = .x25519, purpose: jwk.Purpose = .signatures, last: []const u8 = "d" };
+    for ([_]Case{
+        .{ .algorithm = .{ .signature = .es256 } },
+        .{ .algorithm = .{ .signature = .es512 } },
+        .{ .algorithm = .{ .signature = .eddsa } },
+        .{ .algorithm = .{ .signature = .ml_dsa_65 }, .last = "priv" },
+        .{ .algorithm = .{ .signature = .rs256 }, .last = "qi" },
+        .{ .algorithm = .{ .key_management = .ecdh_es }, .purpose = .encryption },
+        .{ .algorithm = .{ .key_management = .ecdh_es }, .curve = .p384, .purpose = .encryption },
+    }) |case| {
+        var private = try jwk.PrivateKey.generate(gpa, io, .{ .algorithm = case.algorithm, .curve = case.curve, .kid = "a \"name\"" });
+        defer private.deinit();
+        var document = try private.json(gpa);
+        defer document.deinit(gpa);
+        // The published members come first, and the private ones after them.
+        var published: std.Io.Writer.Allocating = .init(gpa);
+        defer published.deinit();
+        try jwk.writeKey(&published.writer, private.public);
+        const shown = published.written()[0 .. published.written().len - 1];
+        try std.testing.expect(std.mem.startsWith(u8, document.expose(), shown));
+        const last = std.mem.findLast(u8, document.expose(), ",\"").?;
+        try std.testing.expect(std.mem.startsWith(u8, document.expose()[last + 2 ..], case.last));
+
+        var again = try jwk.PrivateKey.parse(gpa, document.expose(), .{ .purpose = case.purpose });
+        defer again.deinit();
+        try std.testing.expectEqualStrings(private.public.kid.?, again.public.kid.?);
+        try expect.equal(private.public.alg, again.public.alg);
+        var before = try private.key.pkcs8(gpa);
+        defer before.deinit(gpa);
+        var after = try again.key.pkcs8(gpa);
+        defer after.deinit(gpa);
+        try expect.equalSlices(u8, before.expose(), after.expose());
+    }
+}
+
+test "a private JWK that cannot be written says why, and leaks nothing" {
+    const io = std.testing.io;
+    var private = try jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .es256 } });
+    defer private.deinit();
+    try std.testing.checkAllAllocationFailures(gpa, struct {
+        fn run(failing: std.mem.Allocator, key: *const jwk.PrivateKey) !void {
+            var document = try key.json(failing);
+            document.deinit(failing);
+        }
+    }.run, .{&private});
+    private.public.kid = "\xff";
+    try expect.failure(error.InvalidKid, private.json(gpa));
+}
+
 test "a shared secret is not a key to make" {
     const io = std.testing.io;
     try expect.failure(error.SecretKey, jwk.PrivateKey.generate(gpa, io, .{ .algorithm = .{ .signature = .hs256 } }));
