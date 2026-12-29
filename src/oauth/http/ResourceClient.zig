@@ -58,7 +58,8 @@ resource: url.Url,
 token_options: flow.TokenOptions,
 
 /// A client of the resource at `resource`, an HTTPS URL (HTTP to loopback,
-/// or to an origin of `options.token.fetch.plain_http`), with the tokens `server` gave `client`. The strings are borrowed.
+/// or to an origin of `options.token.fetch.plain_http`), with the tokens
+/// `server` gave `client`. The strings are borrowed.
 pub fn init(refresher: *Refresher, resource: []const u8, server: *const metadata.AuthorizationServer, client: client_auth.Client, options: Options) url.Error!ResourceClient {
     return .{
         .refresher = refresher,

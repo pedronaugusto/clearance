@@ -326,10 +326,8 @@ pub const Verifier = struct {
     fn further(v: *const Verifier, arena: std.mem.Allocator, token: []const u8) std.mem.Allocator.Error!?Issuer {
         if (v.issuers.len == 0) return null;
         const scratch = try arena.alloc(u8, jws.scratchLength(token.len));
-        const named = clearance.jwt.claimedIssuer(token, v.max_token_bytes, scratch) catch |err| switch (err) {
-            // `source` refuses what is no token, and asks about an opaque one.
-            else => return null,
-        };
+        // `source` refuses what is no token, and asks about an opaque one.
+        const named = clearance.jwt.claimedIssuer(token, v.max_token_bytes, scratch) catch return null;
         for (v.issuers) |i| if (std.mem.eql(u8, i.issuer, named)) return i;
         return null;
     }
