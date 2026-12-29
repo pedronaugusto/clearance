@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `oauth.authorize.writePushedUrl` takes the origins its endpoint may be at over plain HTTP as its last argument. Migration: `&.{}`.
 - `oauth.errors.Code` has CIBA's six new members: `expired_login_hint_token`, `unknown_user_id`, `missing_user_code`, `invalid_user_code`, `invalid_binding_message` and `transaction_failed`, which were `other`. Migration: an exhaustive `switch` takes them.
 - `oauth.metadata.AuthorizationServer.Endpoint` has the new member `backchannel_authentication`. Migration: an exhaustive `switch` takes it.
+- `oauth.Refresher.renewals`, a private field, has another type: it holds the unsaved sets beside the renewals under way. `oauth.AuthorizationFlow.finish` fails with `FinishError`'s new member, and `oauth.DeviceFlow.Poll` is now `oauth.Polled`, with the same members. Migration: none beyond the above.
 
 ### Added
 

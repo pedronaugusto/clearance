@@ -171,7 +171,7 @@ ping comes. `oauth.readRegistration`, `updateRegistration` and
 `deleteRegistration` manage a client that registered itself.
 
 A server that takes tokens of several issuers lists each with its own keys,
-algorithms and audiences: `jwt.issuerIn(token, &issuers, &scratch)` returns the
+algorithms and audiences: `jwt.issuerIn` returns the
 one the token names, or refuses it, and the token is then verified with that
 issuer's keys alone. `oauth.bearer.Verifier.issuers` does the same for a
 resource server, whose `verifyClaims` also reads the token's claims into a type
