@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- clearance is on strand 0.21 and uplink 0.18: `clearance.oauth` takes the `uplink.Client` of that version. Migration: a program that uses either beside it moves to that version too.
+
+### Changed
+
+- Development on preflight 0.28.1.
+
 ## [0.10.0] - 2026-12-31
 
 ### Breaking
