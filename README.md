@@ -27,7 +27,7 @@ Work in progress toward the public cut.
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/clearance#v0.11.0"`, then
+`zig fetch --save "git+https://github.com/pedronaugusto/clearance#v0.12.0"`, then
 take the modules through `b.dependency` and add them to your executable's
 imports: `clearance` for JWT and JOSE, and `clearance.oauth` too for OAuth 2.1.
 The first is `dependency.module("clearance")`. The second is made when a build
