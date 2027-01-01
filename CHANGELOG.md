@@ -6,13 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
 ### Breaking
 
 - clearance is on strand 0.21 and uplink 0.18: `clearance.oauth` takes the `uplink.Client` of that version. Migration: a program that uses either beside it moves to that version too.
 
 ### Changed
 
-- Development on preflight 0.28.1.
+- Pins strand 0.21.0 and uplink 0.18.0; developed on preflight 0.28.1.
 
 ## [0.10.0] - 2026-12-31
 
@@ -367,7 +369,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jwt`: claims read by type before value (a registered claim of the wrong JSON type refuses the token), `exp` required unless the validation says otherwise, `nbf`, `iat` and `max_age` with a bounded leeway, `iss`, `sub` and `aud` (a token with an audience refused by a verifier that names none), explicit typing (`at+jwt`, `dpop+jwt`), custom claims decoded into the caller's type; `sign`.
 - Tests: RFC 7520, 7638 and 8037 examples; Wycheproof's `json_web_signature`, `json_web_key` and `json_web_crypto` files (465 of 475 cases as the files say, 10 diverging by decision, each named in the harness); properties over tokens, key sets and claims, fuzzed in the release tier.
 
-[Unreleased]: https://github.com/pedronaugusto/clearance/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/pedronaugusto/clearance/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/pedronaugusto/clearance/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/pedronaugusto/clearance/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/pedronaugusto/clearance/compare/v0.8.0...v0.9.0
 [0.4.1]: https://github.com/pedronaugusto/clearance/compare/v0.4.0...v0.4.1

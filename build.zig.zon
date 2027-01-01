@@ -1,6 +1,6 @@
 .{
     .name = .clearance,
-    .version = "0.10.0",
+    .version = "0.11.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x2f4ccbd6f8a602f9, // Changing this has security and trust implications.
     // What a consumer fetches: the module and its documents. The tests,
@@ -36,8 +36,8 @@
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.0#d05613a8c09b7247e22fd6b85ea745d596ff228c",
-            .hash = "shakedown-0.11.0-BR8U4-rzJwDEJvOC3zgB6VopjUc96zF5qt0oCDVq_Jh7",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.1#45d549f6bdcd0cd3dee449fc81463c0097022162",
+            .hash = "shakedown-0.11.1-BR8U46RYKQDpyMmTZqdEyzToplQBkpSJou8hAzCmpspZ",
         },
     },
     .tools = .{
